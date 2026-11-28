@@ -9,6 +9,7 @@ using System.Text;
 using UnityCursorToolkit.AgentCommands;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace UnityCursorToolkit.InternalSmoke
 {
@@ -63,6 +64,8 @@ namespace UnityCursorToolkit.InternalSmoke
 			Require(AgentCommandRunner.SupportsDeterministicCancellation, "Cancellation capability was not declared.");
 			try
 			{
+				VerifyGameFlowWindowOwnership();
+
 				var canceled = new Counts();
 				var run = Schedule("cancel", canceled, "pending");
 				Require(canceled.Held && canceled.Entered == 1, "Nested handler did not enter before cancellation.");
@@ -131,8 +134,8 @@ namespace UnityCursorToolkit.InternalSmoke
 				typeof(AgentCommandRunner).GetMethod("CancelBeforeReload", PrivateStatic).Invoke(null, null);
 				ReleasedOnce(reload);
 				Require(Runner() == null, "Reload cleanup retained its hidden scene host.");
-				WriteResult("play", true, 9);
-				Debug.Log("Command lifecycle runtime smoke passed: nested disposal, repeated and reentrant cancellation, completion, handler and cleanup failure, realtime timeout, host disable, and lifecycle callbacks.");
+				WriteResult("play", true, 10);
+				Debug.Log("Command lifecycle runtime smoke passed: Game Flow ownership, nested disposal, repeated and reentrant cancellation, completion, handler and cleanup failure, realtime timeout, host disable, and lifecycle callbacks.");
 			}
 			finally
 			{
@@ -140,6 +143,57 @@ namespace UnityCursorToolkit.InternalSmoke
 				if (Runner()) UnityEngine.Object.DestroyImmediate(Runner().gameObject);
 				foreach (string name in new[] { "cancel", "complete", "failure", "cleanup", "timeout", "reentrant", "disabled", "play_exit", "reload" })
 					AgentCommandRegistry.Unregister(PlayPrefix + name);
+			}
+		}
+
+		private static void VerifyGameFlowWindowOwnership()
+		{
+			const string command = PlayPrefix + "flow.ownership";
+			const string enabledKey = "UnityCursorToolkit.GameFlow.Enabled";
+			const string runKey = "UnityCursorToolkit.GameFlow.RunId";
+			bool previouslyEnabled = SessionState.GetBool(enabledKey, false);
+			string previousRun = SessionState.GetString(runKey, string.Empty);
+			EditorWindow first = null, second = null;
+			var counts = new Counts();
+			try
+			{
+				var windowType = typeof(HotReloadHandler).Assembly.GetType("UnityCursorToolkit.GameFlowWindow", true);
+				SessionState.SetBool(enabledKey, true);
+				SessionState.EraseString(runKey);
+				first = (EditorWindow)ScriptableObject.CreateInstance(windowType);
+				second = (EditorWindow)ScriptableObject.CreateInstance(windowType);
+				AgentCommandRegistry.Register(command, "Owned Game Flow window fixture", context => Scope(context, counts, "pending"));
+				windowType.GetField("commandName", PrivateInstance).SetValue(first, command);
+				var start = windowType.GetMethod("StartRun", PrivateInstance);
+				start.Invoke(first, new object[] { "{}" });
+				string run = SessionState.GetString(runKey, string.Empty);
+				Require(AgentCommandRunner.GetStatus(run).Status == AgentCommandStatus.Running, "The owned Game Flow command did not start.");
+
+				var secondToggle = second.rootVisualElement.Q<Toggle>("game-flow-enabled");
+				Require(secondToggle != null && secondToggle.value, "The second Game Flow window did not read the enabled state.");
+				// A detached batch-mode window cannot dispatch UI events. Invoke its registered change callback.
+				var toggleCallback = Array.Find(windowType.GetMethods(PrivateInstance), method =>
+					method.Name.StartsWith("<OnEnable>", StringComparison.Ordinal) && method.GetParameters().Length == 1
+					&& method.GetParameters()[0].ParameterType == typeof(ChangeEvent<bool>));
+				Require(toggleCallback != null, "The Game Flow toggle callback was not registered.");
+				secondToggle.SetValueWithoutNotify(false);
+				using (var change = ChangeEvent<bool>.GetPooled(true, false))
+					toggleCallback.Invoke(second, new object[] { change });
+				Require(AgentCommandRunner.GetStatus(run).Status == AgentCommandStatus.Canceled, "Disabling a second Game Flow window left the shared run active.");
+				ReleasedOnce(counts);
+				windowType.GetMethod("OnInspectorUpdate", PrivateInstance).Invoke(first, null);
+				Require(!first.rootVisualElement.Q<Toggle>("game-flow-enabled").value, "The first window retained stale consent.");
+				start.Invoke(first, new object[] { "{}" });
+				Require(SessionState.GetString(runKey, string.Empty) == run, "The disabled Game Flow window started a new run.");
+			}
+			finally
+			{
+				AgentCommandRegistry.Unregister(command);
+				if (first) UnityEngine.Object.DestroyImmediate(first);
+				if (second) UnityEngine.Object.DestroyImmediate(second);
+				SessionState.SetBool(enabledKey, previouslyEnabled);
+				if (string.IsNullOrEmpty(previousRun)) SessionState.EraseString(runKey);
+				else SessionState.SetString(runKey, previousRun);
 			}
 		}
 

@@ -16,6 +16,7 @@ namespace UnityCursorToolkit
 		[SerializeField] private bool customArgumentsSelected;
 		private string arguments = "{}";
 		private AgentCommandRunSnapshot run;
+		private Toggle enableControls;
 		private Label projectState;
 
 		private bool IsRunning => run != null &&
@@ -29,26 +30,25 @@ namespace UnityCursorToolkit
 
 		private void OnInspectorUpdate()
 		{
-			if (IsRunning)
-				RefreshRun(run.RunId);
-			RefreshProjectState();
+			RefreshRun();
+			RefreshControls();
 			Repaint();
 		}
 
 		private void OnEnable()
 		{
-			string runId = SessionState.GetString(RunIdKey, string.Empty);
-			if (!string.IsNullOrEmpty(runId))
-				RefreshRun(runId);
+			RefreshRun();
 
-			var enableControls = new Toggle("Enable Game Flow controls") { name = "game-flow-enabled" };
-			enableControls.SetValueWithoutNotify(SessionState.GetBool(EnabledKey, false));
+			enableControls = new Toggle("Enable Game Flow controls") { name = "game-flow-enabled" };
 			enableControls.RegisterValueChangedCallback(change =>
 			{
 				SessionState.SetBool(EnabledKey, change.newValue);
 				if (!change.newValue)
+				{
+					RefreshRun();
 					CancelRun();
-				RefreshProjectState();
+				}
+				RefreshControls();
 				Repaint();
 			});
 			rootVisualElement.Add(enableControls);
@@ -59,13 +59,15 @@ namespace UnityCursorToolkit
 			projectState.style.whiteSpace = WhiteSpace.Normal;
 			content.Add(projectState);
 			content.Add(new IMGUIContainer(DrawContent));
-			RefreshProjectState();
+			RefreshControls();
 		}
 
-		private void RefreshProjectState()
+		private void RefreshControls()
 		{
+			bool enabled = SessionState.GetBool(EnabledKey, false);
+			enableControls.SetValueWithoutNotify(enabled);
 			var source = GameFlowProjectState.Source;
-			bool visible = source != null && SessionState.GetBool(EnabledKey, false);
+			bool visible = source != null && enabled;
 			string state = string.Empty;
 			if (visible)
 			{
@@ -205,12 +207,24 @@ namespace UnityCursorToolkit
 
 		private void StartRun(string runArguments)
 		{
+			RefreshRun();
+			if (IsRunning || !SessionState.GetBool(EnabledKey, false))
+				return;
 			run = AgentCommandRunner.Run(commandName, runArguments);
 			SessionState.SetString(RunIdKey, run.RunId);
 		}
 
-		private void RefreshRun(string runId)
+		private void RefreshRun()
 		{
+			string runId = SessionState.GetString(RunIdKey, string.Empty);
+			if (string.IsNullOrEmpty(runId))
+			{
+				if (IsRunning)
+					run = null;
+				return;
+			}
+			if (!IsRunning && run?.RunId == runId)
+				return;
 			run = AgentCommandRunner.GetStatus(runId);
 			if (string.IsNullOrEmpty(run.RunId))
 			{
