@@ -54,8 +54,8 @@ namespace UnityCursorToolkit
 		{
 			byte[] firstBytes = PlaySessionStorage.Read(root, sessionId, snapshotId);
 			byte[] secondBytes = PlaySessionStorage.Read(root, otherSessionId, otherSnapshotId);
-			var first = JsonUtility.FromJson<PlaySessionSnapshot>(PlaySessionStorage.Json(firstBytes));
-			var second = JsonUtility.FromJson<PlaySessionSnapshot>(PlaySessionStorage.Json(secondBytes));
+			var first = PlaySessionStorage.ParseSnapshot(firstBytes);
+			var second = PlaySessionStorage.ParseSnapshot(secondBytes);
 			Validate(first, sessionId, snapshotId);
 			Validate(second, otherSessionId, otherSnapshotId);
 			long sharedSecondBytes, uniqueSecondBytes;
@@ -65,23 +65,25 @@ namespace UnityCursorToolkit
 			int unchanged = 0;
 			if (sameSession)
 			{
-				var before = new Dictionary<int, PlaySessionObject>();
-				var after = new HashSet<int>();
+				var before = new Dictionary<string, PlaySessionObject>(StringComparer.Ordinal);
+				var after = new HashSet<string>(StringComparer.Ordinal);
 				foreach (PlaySessionObject row in first.objects)
 				{
-					if (row == null || before.ContainsKey(row.instanceId)) throw new IOException("First snapshot has invalid or duplicate object rows.");
-					before.Add(row.instanceId, row);
+					string key = ObjectKey(row);
+					if (before.ContainsKey(key)) throw new IOException("First snapshot has duplicate object IDs.");
+					before.Add(key, row);
 				}
 				foreach (PlaySessionObject row in second.objects)
 				{
-					if (row == null || !after.Add(row.instanceId)) throw new IOException("Second snapshot has invalid or duplicate object rows.");
+					string key = ObjectKey(row);
+					if (!after.Add(key)) throw new IOException("Second snapshot has duplicate object IDs.");
 					PlaySessionObject previous;
-					if (!before.TryGetValue(row.instanceId, out previous)) rows.Add(new Change { instanceId = row.instanceId, kind = "added" });
+					if (!before.TryGetValue(key, out previous)) rows.Add(new Change(row, "added"));
 					else if (JsonUtility.ToJson(previous) == JsonUtility.ToJson(row)) unchanged++;
-					else rows.Add(new Change { instanceId = row.instanceId, kind = "changed" });
+					else rows.Add(new Change(row, "changed"));
 				}
 				foreach (PlaySessionObject row in first.objects)
-					if (!after.Contains(row.instanceId)) rows.Add(new Change { instanceId = row.instanceId, kind = "not_in_second_capture" });
+					if (!after.Contains(ObjectKey(row))) rows.Add(new Change(row, "not_in_second_capture"));
 			}
 			if (offset > rows.Count) return PlaySessionMonitor.Failure("offset_out_of_range", "Comparison offset exceeds the change count.");
 			int count = Math.Min(limit, rows.Count - offset);
@@ -110,6 +112,20 @@ namespace UnityCursorToolkit
 			return sb.ToString();
 		}
 
+		private static string ObjectKey(PlaySessionObject row)
+		{
+			if (row == null) throw new IOException("Snapshot has an invalid object row.");
+			if (!string.IsNullOrEmpty(row.entityId))
+			{
+				if (!ulong.TryParse(row.entityId, NumberStyles.None, CultureInfo.InvariantCulture, out ulong id)
+					|| id == 0 || id.ToString(CultureInfo.InvariantCulture) != row.entityId)
+					throw new IOException("Snapshot has an invalid entityId.");
+				return "entity:" + row.entityId;
+			}
+			if (row.instanceId == 0) throw new IOException("Snapshot object has no identity.");
+			return "instance:" + row.instanceId.ToString(CultureInfo.InvariantCulture);
+		}
+
 		private static void Validate(PlaySessionSnapshot snapshot, string sessionId, string snapshotId)
 		{
 			if (snapshot == null || snapshot.version != 1 || snapshot.sessionId != sessionId || snapshot.id != snapshotId || snapshot.objects == null ||
@@ -121,7 +137,20 @@ namespace UnityCursorToolkit
 			for (int index = 0; index < first.Length; index++) if (first[index] != second[index]) return false;
 			return true;
 		}
-		[Serializable] private sealed class Change { public int instanceId; public string kind; }
+		[Serializable]
+		private sealed class Change
+		{
+			public int instanceId;
+			public string entityId;
+			public string kind;
+
+			internal Change(PlaySessionObject row, string kind)
+			{
+				instanceId = row.instanceId;
+				entityId = row.entityId;
+				this.kind = kind;
+			}
+		}
 	}
 }
 #endif

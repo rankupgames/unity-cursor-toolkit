@@ -130,7 +130,7 @@ namespace UnityCursorToolkit
 			if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return Failure("evidence_link_rejected", "Snapshot cannot be a symbolic link.");
 			if (new FileInfo(path).Length > PlaySessionSnapshotBuilder.MaximumSnapshotBytes)
 				return Failure("artifact_limit", "Snapshot exceeds its bounded read limit.");
-			PlaySessionSnapshot snapshot = JsonUtility.FromJson<PlaySessionSnapshot>(PlaySessionStorage.Json(PlaySessionStorage.Read(Root, sessionId, snapshotId)));
+			PlaySessionSnapshot snapshot = PlaySessionStorage.ParseSnapshot(PlaySessionStorage.Read(Root, sessionId, snapshotId));
 			if (snapshot == null || snapshot.version != 1 || snapshot.id != snapshotId || snapshot.sessionId != sessionId || snapshot.objects == null)
 				return Failure("snapshot_invalid", "Snapshot metadata does not match its requested identity.");
 			if (offset > snapshot.objects.Count) return Failure("offset_out_of_range", "Object offset exceeds the captured row count.");

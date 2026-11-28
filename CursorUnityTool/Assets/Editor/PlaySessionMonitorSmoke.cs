@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Globalization;
 using System.Text;
 using System.Reflection;
 using UnityEditor;
@@ -79,25 +80,29 @@ namespace UnityCursorToolkit.InternalSmoke
 				var data = JsonUtility.FromJson<Snapshot>(JsonUtility.ToJson(snapshot));
 				// This fixture proves its own rows. A large consumer world can hit unrelated row budgets.
 				if (data.truncated) Debug.Log("Snapshot contract world was truncated; only the complete owned fixture is checked.");
-				Row rootRow = Find(data.objects, root.GetInstanceID());
-				Row firstRow = Find(data.objects, first.GetInstanceID());
-				Row secondRow = Find(data.objects, second.GetInstanceID());
+				Row rootRow = Find(data.objects, NativeIdText(root));
+				Row firstRow = Find(data.objects, NativeIdText(first));
+				Row secondRow = Find(data.objects, NativeIdText(second));
 				Require(!rootRow.componentsTruncated && !firstRow.componentsTruncated && !secondRow.componentsTruncated, "Owned fixture components were truncated.");
+#if UNITY_6000_5_OR_NEWER || UNITY_7000_0_OR_NEWER
+				Require(rootRow.childCount == 2 && rootRow.sceneHandleId == owned.handle.GetRawData().ToString(CultureInfo.InvariantCulture), "Child count or scene identity was lost.");
+#else
 				Require(rootRow.childCount == 2 && rootRow.sceneHandle == owned.handle, "Child count or scene identity was lost.");
-				Require(rootRow.parentInstanceId == 0 && firstRow.parentInstanceId == rootRow.instanceId && secondRow.parentInstanceId == rootRow.instanceId, "Parent IDs do not preserve the actual hierarchy.");
+#endif
+				Require(rootRow.ParentId == null && firstRow.ParentId == rootRow.Id && secondRow.ParentId == rootRow.Id, "Parent IDs do not preserve the actual hierarchy.");
 				Require(firstRow.siblingIndex == 0 && secondRow.siblingIndex == 1, "Sibling order changed.");
 				Require(rootRow.layer == 2 && rootRow.tag == "Player" && rootRow.position == root.transform.position, "World position/layer/tag do not match Unity.");
 				Require(rootRow.rotation == root.transform.rotation && rootRow.localScale == root.transform.localScale, "Rotation or local scale was lost.");
 				Require(firstRow.localPosition == first.transform.localPosition && !firstRow.activeSelf && !firstRow.activeInHierarchy, "Inactive child state or local transform is absent.");
-				ComponentRow capturedProbe = FindComponent(rootRow, probe.GetInstanceID());
+				ComponentRow capturedProbe = FindComponent(rootRow, NativeIdText(probe));
 				Require(!capturedProbe.referencesTruncated, "Owned probe reference capture was truncated.");
 				Require(capturedProbe.type == typeof(PlaySessionSnapshotProbe).FullName && capturedProbe.slot == 1, "Component identity/type/slot does not match the actual component.");
-				ComponentRow capturedCollider = FindComponent(rootRow, collider.GetInstanceID());
+				ComponentRow capturedCollider = FindComponent(rootRow, NativeIdText(collider));
 				Require(capturedCollider.slot == 2 && capturedCollider.hasEnabled && !capturedCollider.enabled, "The actual disabled Collider state was lost.");
 				Reference unassigned = capturedProbe.references.Find(item => item.propertyPath == "unassigned");
 				Reference assigned = capturedProbe.references.Find(item => item.propertyPath == "assigned");
-				Require(unassigned != null && unassigned.state == "unassigned" && unassigned.instanceId == 0, "Unassigned reference was mislabeled.");
-				Require(assigned != null && assigned.state == "assigned" && assigned.instanceId == second.GetInstanceID(), "Assigned reference identity was lost.");
+				Require(unassigned != null && unassigned.state == "unassigned" && unassigned.Id == null, "Unassigned reference was mislabeled.");
+				Require(assigned != null && assigned.state == "assigned" && assigned.Id == NativeIdText(second), "Assigned reference identity was lost.");
 				Type errorType = assembly.GetType("UnityCursorToolkit.PlaySessionError", true);
 				foreach (string stack in new[]
 				{
@@ -108,11 +113,11 @@ namespace UnityCursorToolkit.InternalSmoke
 					object error = Activator.CreateInstance(errorType, true);
 					errorType.GetField("stackTrace").SetValue(error, stack);
 					snapshot.GetType().GetField("error").SetValue(snapshot, error);
-					((IList)snapshot.GetType().GetField("candidateComponentIds").GetValue(snapshot)).Clear();
-					((IList)snapshot.GetType().GetField("candidateObjectIds").GetValue(snapshot)).Clear();
+					((IList)snapshot.GetType().GetField(CandidateComponentField).GetValue(snapshot)).Clear();
+					((IList)snapshot.GetType().GetField(CandidateObjectField).GetValue(snapshot)).Clear();
 					builder.GetMethod("Correlate", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, new[] { snapshot });
-					Require(((IList)snapshot.GetType().GetField("candidateComponentIds").GetValue(snapshot)).Contains(probe.GetInstanceID()) &&
-						((IList)snapshot.GetType().GetField("candidateObjectIds").GetValue(snapshot)).Contains(root.GetInstanceID()), "The native/managed stack did not identify the fixture component and owner as candidates.");
+					Require(((IList)snapshot.GetType().GetField(CandidateComponentField).GetValue(snapshot)).Contains(NativeId(probe)) &&
+						((IList)snapshot.GetType().GetField(CandidateObjectField).GetValue(snapshot)).Contains(NativeId(root)), "The native/managed stack did not identify the fixture component and owner as candidates.");
 				}
 				ValidateCaughtErrorCorrelation(assembly, builder, snapshot, probe);
 				ValidatePriorityBudget(builder, owned, root, probe);
@@ -231,6 +236,7 @@ namespace UnityCursorToolkit.InternalSmoke
 				File.WriteAllText(Path.Combine(root, first, "snapshot-0002.json"), "{\"version\":1,\"id\":\"snapshot-0002\",\"sessionId\":\"" + first + "\",\"objects\":[{\"instanceId\":1,\"name\":\"changed\"},{\"instanceId\":3,\"name\":\"new\"}]}");
 				string changes = command("{\"action\":\"compare\",\"sessionId\":\"" + first + "\",\"snapshotId\":\"snapshot-0001\",\"otherSessionId\":\"" + first + "\",\"otherSnapshotId\":\"snapshot-0002\",\"limit\":1}");
 				Require(changes.Contains("\"capturedChangeCount\":3") && changes.Contains("\"nextOffset\":1") && changes.Contains("\"kind\":\"changed\"") && changes.Contains("\"firstTruncated\":true"), "Same-session changes or truncation were lost.");
+				ValidateWideIdentityComparison(root, first, command);
 				Directory.Delete(Path.Combine(root, second), true);
 				Require(BytesEqual(original, (byte[])read.Invoke(null, new object[] { root, first, "snapshot-0001" })), "Historical read depends on the latest session.");
 				Directory.CreateDirectory(journalFixture);
@@ -333,15 +339,64 @@ namespace UnityCursorToolkit.InternalSmoke
 				errorType.GetField("message").SetValue(error, messages[i]);
 				errorType.GetField("stackTrace").SetValue(error, "UnityEngine.Debug.LogError (System.Object)");
 				snapshot.GetType().GetField("error").SetValue(snapshot, error);
-				var components = (IList)snapshot.GetType().GetField("candidateComponentIds").GetValue(snapshot);
-				components.Clear(); ((IList)snapshot.GetType().GetField("candidateObjectIds").GetValue(snapshot)).Clear();
+				var components = (IList)snapshot.GetType().GetField(CandidateComponentField).GetValue(snapshot);
+				components.Clear(); ((IList)snapshot.GetType().GetField(CandidateObjectField).GetValue(snapshot)).Clear();
 				builder.GetMethod("Correlate", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, new[] { snapshot });
-				Require(components.Contains(probe.GetInstanceID()) == (i < 3), "Caught error/header correlation or its bounded exact syntax failed for case " + i);
+				Require(components.Contains(NativeId(probe)) == (i < 3), "Caught error/header correlation or its bounded exact syntax failed for case " + i);
 				Require((int)snapshot.GetType().GetField("contextInstanceId").GetValue(snapshot) == 0 && !(bool)snapshot.GetType().GetField("contextPrioritized").GetValue(snapshot), "A type candidate was promoted to exact context.");
 			}
 			object contextless = JsonUtility.FromJson("{\"error\":{\"message\":\"fixture\"},\"objects\":[{\"instanceId\":71,\"components\":[{\"instanceId\":0,\"missingScript\":true}]}],\"candidateObjectIds\":[],\"candidateComponentIds\":[],\"consoleMatches\":[]}", snapshot.GetType());
 			builder.GetMethod("Correlate", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, new[] { contextless });
 			Require((int)contextless.GetType().GetField("contextObjectInstanceId").GetValue(contextless) == 0, "A missing-script zero ID fabricated a context owner.");
+		}
+
+		private static void ValidateWideIdentityComparison(string root, string sessionId, Func<string, string> command)
+		{
+			const string lower = "9007199254740992", adjacent = "9007199254740993", removed = "18446744073709551615", added = "18446744073709551614";
+			string RowJson(string id, string name) => "{\"entityId\":\"" + id + "\",\"name\":\"" + name + "\"}";
+			void Write(string snapshotId, params string[] rows) => File.WriteAllText(Path.Combine(root, sessionId, snapshotId + ".json"),
+				"{\"version\":1,\"id\":\"" + snapshotId + "\",\"sessionId\":\"" + sessionId + "\",\"objects\":[" + string.Join(",", rows) + "]}");
+			Write("snapshot-0003", RowJson(lower, "same"), RowJson(adjacent, "before"), RowJson(removed, "removed"));
+			Write("snapshot-0004", RowJson(lower, "same"), RowJson(adjacent, "after"), RowJson(added, "added"));
+			string args = "{\"action\":\"compare\",\"sessionId\":\"" + sessionId + "\",\"snapshotId\":\"snapshot-0003\",\"otherSessionId\":\"" + sessionId + "\",\"otherSnapshotId\":\"snapshot-0004\"}";
+			string result = command(args);
+			Require(result.Contains("\"unchangedObjectCount\":1") && result.Contains("\"capturedChangeCount\":3")
+				&& result.Contains("\"entityId\":\"" + adjacent + "\"") && result.Contains("\"entityId\":\"" + removed + "\"")
+				&& result.Contains("\"entityId\":\"" + added + "\"") && !result.Contains("\"entityId\":\"" + lower + "\""), "Adjacent or maximum-width IDs lost identity during comparison.");
+			Write("snapshot-0004", RowJson(adjacent, "first"), RowJson(adjacent, "duplicate"));
+			Require(command(args).Contains("\"success\":false"), "Duplicate entity IDs were accepted.");
+
+			Write("snapshot-0003", "{\"instanceId\":1,\"name\":\"same\"}");
+			Write("snapshot-0004", RowJson("1", "same"));
+			result = command(args);
+			Require(result.Contains("\"capturedChangeCount\":2") && result.Contains("\"instanceId\":1")
+				&& result.Contains("\"kind\":\"not_in_second_capture\"") && result.Contains("\"entityId\":\"1\"")
+				&& result.Contains("\"kind\":\"added\""), "A numeric ID and an entity ID with the same digits matched.");
+			foreach (string malformed in new[] { "0", "01", "-1", "18446744073709551616" })
+			{
+				Write("snapshot-0004", RowJson(malformed, "invalid"));
+				Require(command(args).Contains("invalid entityId"), "Malformed entity ID was accepted: " + malformed);
+			}
+			string read = "{\"action\":\"read\",\"sessionId\":\"" + sessionId + "\",\"snapshotId\":\"snapshot-0004\"}";
+			Write("snapshot-0004", RowJson(adjacent, "wide"));
+			Require(command(read).Contains("\"entityId\":\"" + adjacent + "\""), "Reading a saved wide ID changed its token.");
+			foreach (string row in new[]
+			{
+				"{\"instanceId\":1,\"entityId\":9007199254740993}",
+				"{\"instanceId\":1,\"entityId\":true}",
+				"{\"instanceId\":1,\"entityId\":{}}",
+				"{\"instanceId\":1,\"entityId\":[]}",
+				"{\"instanceId\":1,\"entityId\":\"1\",\"entityId\":\"2\"}",
+				"{\"instanceId\":1,\"components\":[{\"references\":[{\"entityId\":1}]}]}"
+			})
+			{
+				Write("snapshot-0004", row);
+				Require(command(args).Contains("\"success\":false") && command(read).Contains("\"success\":false"),
+					"Invalid saved ID tokens became a successful read or comparison.");
+			}
+			Write("snapshot-0004", "{\"instanceId\":1,\"entityId\":null,\"name\":\"same\"}");
+			Require(command(args).Contains("\"unchangedObjectCount\":1") && command(read).Contains("\"success\":true"),
+				"An optional null entity ID prevented reading an older identity.");
 		}
 
 		private static void ValidatePriorityBudget(Type builder, Scene scene, GameObject owner, PlaySessionSnapshotProbe probe)
@@ -363,20 +418,20 @@ namespace UnityCursorToolkit.InternalSmoke
 				MethodInfo capture = builder.GetMethod("Capture", BindingFlags.Static | BindingFlags.NonPublic);
 				object baseline = capture.Invoke(null, new object[] { "play_20261106_120000_0123abcd", "snapshot-0001", "priority_budget_fixture", null });
 				var before = JsonUtility.FromJson<Snapshot>(JsonUtility.ToJson(baseline));
-				Require(before.truncated && before.objects.Find(row => row.instanceId == owner.GetInstanceID()) == null, "Priority fixture did not exhaust the normal byte budget before the target.");
+				Require(before.truncated && before.objects.Find(row => row.Id == NativeIdText(owner)) == null, "Priority fixture did not exhaust the normal byte budget before the target.");
 				Type errorType = builder.Assembly.GetType("UnityCursorToolkit.PlaySessionError", true);
 				object error = Activator.CreateInstance(errorType, true);
 				errorType.GetField("message").SetValue(error, "Something went wrong while executing a button event\nUnityEngine.UnassignedReferenceException: The variable assigned of PlaySessionSnapshotProbe has not been assigned.\n  at UnityEngine.Transform.get_position ()\n  at " + typeof(PlaySessionSnapshotProbe).FullName + ".Execute ()\n  at UnityEngine.Light.get_intensity ()");
 				errorType.GetField("stackTrace").SetValue(error, "UnityEngine.Debug.LogError (System.Object)");
 				object prioritized = capture.Invoke(null, new[] { (object)"play_20261106_120000_0123abcd", "snapshot-0001", "priority_budget_fixture", error });
 				var after = JsonUtility.FromJson<Snapshot>(JsonUtility.ToJson(prioritized));
-				Row captured = Find(after.objects, owner.GetInstanceID());
-				Require(after.truncated && after.objects[0].instanceId == owner.GetInstanceID() && captured.parentInstanceId == 0 && captured.siblingIndex == owner.transform.GetSiblingIndex(), "Matching owner was not captured first with original hierarchy metadata.");
-				var candidates = (IList)prioritized.GetType().GetField("candidateComponentIds").GetValue(prioritized);
-				Require(candidates.Contains(probe.GetInstanceID()) && !candidates.Contains(owner.transform.GetInstanceID()) && candidates.Count == 64 && (int)candidates[0] == probe.GetInstanceID(), "Universal Transform frames consumed candidate slots or hid the script owner.");
-				var ids = new HashSet<int>(); foreach (Row row in after.objects) Require(ids.Add(row.instanceId), "Priority capture duplicated an object row.");
+				Row captured = Find(after.objects, NativeIdText(owner));
+				Require(after.truncated && after.objects[0].Id == NativeIdText(owner) && captured.ParentId == null && captured.siblingIndex == owner.transform.GetSiblingIndex(), "Matching owner was not captured first with original hierarchy metadata.");
+				var candidates = (IList)prioritized.GetType().GetField(CandidateComponentField).GetValue(prioritized);
+				Require(candidates.Contains(NativeId(probe)) && !candidates.Contains(NativeId(owner.transform)) && candidates.Count == 64 && Equals(candidates[0], NativeId(probe)), "Universal Transform frames consumed candidate slots or hid the script owner.");
+				var ids = new HashSet<string>(); foreach (Row row in after.objects) Require(ids.Add(row.Id), "Priority capture duplicated an object row.");
 				object exact = Activator.CreateInstance(prioritized.GetType(), true);
-				exact.GetType().GetField("contextInstanceId").SetValue(exact, filler.transform.GetInstanceID());
+				exact.GetType().GetField(ContextField).SetValue(exact, NativeId(filler.transform));
 				var owners = (IList)builder.GetMethod("PriorityOwners", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null,
 					new object[] { new List<GameObject> { filler, owner }, new Dictionary<string, int> { { typeof(PlaySessionSnapshotProbe).FullName, 0 } }, exact });
 				Require(owners.Count == 2 && (Transform)owners[0] == filler.transform && (Transform)owners[1] == owner.transform &&
@@ -434,15 +489,32 @@ namespace UnityCursorToolkit.InternalSmoke
 			}
 		}
 
-		private static Row Find(List<Row> rows, int id)
+		private static string IdText(int instanceId, string entityId) => !string.IsNullOrEmpty(entityId) ? entityId
+			: instanceId == 0 ? null : instanceId.ToString(CultureInfo.InvariantCulture);
+
+		private static string NativeIdText(Object value) => Convert.ToString(NativeId(value), CultureInfo.InvariantCulture);
+
+#if UNITY_6000_5_OR_NEWER || UNITY_7000_0_OR_NEWER
+		private const string CandidateComponentField = "candidateComponentEntityIds";
+		private const string CandidateObjectField = "candidateObjectEntityIds";
+		private const string ContextField = "contextEntityId";
+		private static object NativeId(Object value) => EntityId.ToULong(value.GetEntityId()).ToString(CultureInfo.InvariantCulture);
+#else
+		private const string CandidateComponentField = "candidateComponentIds";
+		private const string CandidateObjectField = "candidateObjectIds";
+		private const string ContextField = "contextInstanceId";
+		private static object NativeId(Object value) => value.GetInstanceID();
+#endif
+
+		private static Row Find(List<Row> rows, string id)
 		{
-			Row value = rows.Find(row => row.instanceId == id);
+			Row value = rows.Find(row => row.Id == id);
 			Require(value != null, "A synthetic object was absent from the complete snapshot.");
 			return value;
 		}
-		private static ComponentRow FindComponent(Row row, int id)
+		private static ComponentRow FindComponent(Row row, string id)
 		{
-			ComponentRow value = row.components.Find(component => component.instanceId == id);
+			ComponentRow value = row.components.Find(component => IdText(component.instanceId, component.entityId) == id);
 			Require(value != null, "The synthetic component was absent from its captured object.");
 			return value;
 		}
@@ -452,14 +524,16 @@ namespace UnityCursorToolkit.InternalSmoke
 		[Serializable] private sealed class Row
 		{
 			public int instanceId, parentInstanceId, siblingIndex, childCount, sceneHandle, layer;
-			public string tag;
+			public string tag, entityId, parentEntityId, sceneHandleId;
+			internal string Id => IdText(instanceId, entityId);
+			internal string ParentId => IdText(parentInstanceId, parentEntityId);
 			public Vector3 position, localPosition, localScale;
 			public Quaternion rotation;
 			public bool activeSelf, activeInHierarchy, componentsTruncated;
 			public List<ComponentRow> components;
 		}
-		[Serializable] private sealed class ComponentRow { public int instanceId, slot; public string type; public bool hasEnabled, enabled, referencesTruncated; public List<Reference> references; }
-		[Serializable] private sealed class Reference { public string propertyPath, state; public int instanceId; }
+		[Serializable] private sealed class ComponentRow { public int instanceId, slot; public string type, entityId; public bool hasEnabled, enabled, referencesTruncated; public List<Reference> references; }
+		[Serializable] private sealed class Reference { public string propertyPath, state, entityId; public int instanceId; internal string Id => IdText(instanceId, entityId); }
 	}
 
 }

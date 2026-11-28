@@ -78,8 +78,8 @@ namespace UnityCursorToolkit.InternalSmoke
 			}
 			string Id(SceneIdResult result, bool parent = false)
 			{
-#if UNITY_7000_0_OR_NEWER
-				if (string.IsNullOrEmpty(result.entityId)) throw new InvalidOperationException("Unity 7 did not return an entity ID.");
+#if UNITY_6000_5_OR_NEWER || UNITY_7000_0_OR_NEWER
+				if (string.IsNullOrEmpty(result.entityId)) throw new InvalidOperationException("The Editor did not return an entity ID.");
 				return "\"" + (parent ? "parentEntityId" : "entityId") + "\":\"" + result.entityId + "\"";
 #else
 				if (result.instanceId == 0) throw new InvalidOperationException("Mono did not return an instance ID.");
@@ -108,7 +108,7 @@ namespace UnityCursorToolkit.InternalSmoke
 				Call("ManageGameObjectTool", "{\"action\":\"setTransform\"," + Id(childId) + ",\"position\":[1,2,3]}");
 				if (child.transform.position != new Vector3(1, 2, 3)) throw new InvalidOperationException("Object ID transform failed.");
 				var component = JsonUtility.FromJson<SceneIdResult>(Call("ManageComponentTool", "{\"action\":\"add\"," + Id(childId) + ",\"componentType\":\"UnityEngine.Camera\"}"));
-#if UNITY_7000_0_OR_NEWER
+#if UNITY_6000_5_OR_NEWER || UNITY_7000_0_OR_NEWER
 				if (!component.success || string.IsNullOrEmpty(component.componentEntityId)) throw new InvalidOperationException("Component entity ID missing.");
 #else
 				if (!component.success || component.componentInstanceId == 0) throw new InvalidOperationException("Component instance ID missing.");

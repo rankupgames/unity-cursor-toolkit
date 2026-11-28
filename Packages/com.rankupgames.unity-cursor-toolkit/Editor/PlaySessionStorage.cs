@@ -10,6 +10,8 @@ using System.IO;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using UnityEngine;
 
 namespace UnityCursorToolkit
@@ -134,6 +136,37 @@ namespace UnityCursorToolkit
 			catch (DecoderFallbackException exception) { throw new IOException("Snapshot is not valid UTF-8.", exception); }
 		}
 
+		internal static PlaySessionSnapshot ParseSnapshot(byte[] bytes)
+		{
+			string json = Json(bytes);
+			JObject document;
+			try { document = JObject.Parse(json, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error }); }
+			catch (JsonException) { throw new IOException("Snapshot contains invalid JSON or duplicate properties."); }
+			// JsonUtility can coerce non-string tokens or ignore them, losing the captured identity.
+			foreach (var token in document.Descendants())
+			{
+				if (!(token is JProperty property) || property.Value.Type == JTokenType.Null) continue;
+				switch (property.Name)
+				{
+					case "entityId":
+					case "parentEntityId":
+					case "sceneHandleId":
+					case "contextEntityId":
+					case "contextObjectEntityId":
+						if (property.Value.Type != JTokenType.String)
+							throw new IOException("Snapshot field " + property.Name + " must be a string.");
+						break;
+					case "candidateObjectEntityIds":
+					case "candidateComponentEntityIds":
+						if (!(property.Value is JArray ids)) throw new IOException("Snapshot field " + property.Name + " must be an array of strings.");
+						foreach (var id in ids)
+							if (id.Type != JTokenType.String) throw new IOException("Snapshot field " + property.Name + " must contain only strings.");
+						break;
+				}
+			}
+			return JsonUtility.FromJson<PlaySessionSnapshot>(json);
+		}
+
 		internal static Statistics Compact(string root, string sessionId)
 		{
 			if (!PlaySessionMonitor.ValidSessionId(sessionId)) throw new ArgumentException("Invalid session ID.");
@@ -159,7 +192,7 @@ namespace UnityCursorToolkit
 					stats.alreadyCompacted++;
 					continue;
 				}
-				var snapshot = JsonUtility.FromJson<PlaySessionSnapshot>(Json(original));
+				var snapshot = ParseSnapshot(original);
 				if (snapshot == null || snapshot.version != 1 || snapshot.sessionId != sessionId || snapshot.id != snapshotId || snapshot.objects == null)
 					throw new IOException("Legacy snapshot identity is invalid. Its original bytes were preserved.");
 				stats.decodedBytes += original.Length;
