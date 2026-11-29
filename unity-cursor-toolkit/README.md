@@ -92,6 +92,17 @@ Use `list --project "<Unity project>"` with the same entrypoint to find capture 
 The comparison reports sample counts, timing and counter changes, and missing data.
 It reads both captures without starting Unity or changing either file.
 
+To share one saved capture, export it to a new folder:
+
+```bash
+node out/sessions/cli.js export --project "<Unity project>" --id "<ID>" --out "<new folder>" --include-console
+```
+
+Omit `--include-console` to export only the profiler data. The export validates
+the capture, refuses an existing folder, and clears stored capture paths.
+Console text is included as recorded. Pass the exported folder as `--project`
+to `read`, `console`, `list`, or `compare` on any machine.
+
 ## Packaging
 
 ```bash

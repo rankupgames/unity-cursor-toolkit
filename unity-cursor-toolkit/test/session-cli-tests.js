@@ -250,6 +250,93 @@ test('hard-linked artifacts and a redirected storage directory are refused', () 
 	fs.renameSync(saved, saved + '-owned'); fs.symlinkSync(outside, saved, 'junction');
 	failure(invoke('list'), 'unsafe_path'); fs.unlinkSync(saved); fs.renameSync(saved + '-owned', saved);
 });
+test('export writes one portable capture that reads at a new path without the source project', () => {
+	const exports = path.join(root, 'exports'), out = path.join(exports, 'portable capture');
+	fs.mkdirSync(exports);
+	const result = invoke('export', '--id', id, '--out', out, '--include-console');
+	assert.strictEqual(result.status, 0, result.stderr); assert.strictEqual(result.stderr, '');
+	assert.deepStrictEqual(JSON.parse(result.stdout), { success: true, id, exportPath: fs.realpathSync(out), includesConsole: true });
+	assert.deepStrictEqual(fs.readdirSync(exports), ['portable capture']);
+	const files = fs.readdirSync(out, { recursive: true }).map(file => file.split(path.sep).join('/')).sort();
+	const layout = 'Library/UnityCursorToolkit/ProfilerSessions/saved/';
+	assert.deepStrictEqual(files.filter(file => file.endsWith('.json')), [layout + id + '.console.json', layout + id + '.json']);
+	assert(files.every(file => layout.startsWith(file + '/') || file.startsWith(layout + id)), JSON.stringify(files));
+	const moved = path.join(root, 'moved', 'other machine');
+	fs.mkdirSync(path.dirname(moved)); fs.renameSync(out, moved);
+	fs.renameSync(project, project + '-closed');
+	try {
+		const exported = fs.readdirSync(path.join(moved, layout)).map(file => fs.readFileSync(path.join(moved, layout, file), 'utf8')).join('');
+		assert(!exported.includes('historical/path') && !exported.includes(JSON.stringify(root).slice(1, -1)));
+		const read = run('read', '--project', moved, '--id', id);
+		assert.strictEqual(read.status, 0, read.stderr);
+		assert.deepStrictEqual(JSON.parse(read.stdout).session, { ...session, sessionPath: '', consoleTranscriptPath: '' });
+		const transcriptRead = run('console', '--project', moved, '--id', id);
+		assert.strictEqual(transcriptRead.status, 0, transcriptRead.stderr);
+		assert.deepStrictEqual(JSON.parse(transcriptRead.stdout).consoleTranscript, { ...transcript, transcriptPath: '' });
+		assert.deepStrictEqual(JSON.parse(run('list', '--project', moved).stdout).sessions.map(row => row.id), [id]);
+		assert.strictEqual(run('compare', '--project', moved, '--id', id, '--other-id', id).status, 0);
+	} finally { fs.renameSync(project + '-closed', project); }
+	const profilerOnly = path.join(exports, 'profiler only');
+	assert.strictEqual(invoke('export', '--id', id, '--out', profilerOnly).status, 0);
+	assert.strictEqual(run('read', '--project', profilerOnly, '--id', id).status, 0);
+	failure(run('console', '--project', profilerOnly, '--id', id), 'not_found');
+	assert.strictEqual(fs.readFileSync(sessionFile, 'utf8'), JSON.stringify(session));
+	assert.strictEqual(fs.readFileSync(transcriptFile, 'utf8'), JSON.stringify(transcript));
+});
+test('export rejects unsafe destinations and incomplete captures without partial output', () => {
+	const exports = path.join(root, 'rejected exports'), out = path.join(exports, 'capture');
+	fs.mkdirSync(exports);
+	const existing = path.join(exports, 'existing');
+	fs.mkdirSync(existing); fs.writeFileSync(path.join(existing, 'user.txt'), 'preserve');
+	failure(invoke('export', '--id', id, '--out', existing), 'output_exists');
+	assert.deepStrictEqual(fs.readdirSync(existing), ['user.txt']);
+	failure(invoke('export', '--id', id, '--out', path.join(root, 'missing parent', 'capture')), 'not_found');
+	failure(invoke('export', '--id', id, '--out', path.join(saved, 'nested.json')), 'unsafe_path');
+	failure(invoke('export', '--id', 'missing', '--out', out), 'not_found');
+	for (const args of [['--id', id], ['--id', id, '--out', out, '--scope', 'temp'],
+		['--id', '--include-console', id, '--out', out],
+		['--id', id, '--out', out, '--include-console', '--include-console'], ['--out', out]]) {
+		failure(invoke('export', ...args), 'invalid_arguments');
+	}
+	failure(invoke('read', '--id', id, '--include-console'), 'invalid_arguments');
+	const cases = [
+		['not_found', () => fs.unlinkSync(transcriptFile)],
+		['invalid_artifact', () => write(transcriptFile, { ...transcript, entryCount: 2 })],
+		['invalid_artifact', () => write(sessionFile, { ...session, metrics: [{ ...session.metrics[0], count: 2 }] })],
+		['invalid_artifact', () => fs.writeFileSync(sessionFile, '{"id":')]
+	];
+	for (const [code, corrupt] of cases) {
+		corrupt();
+		try { failure(invoke('export', '--id', id, '--out', out, '--include-console'), code); } finally { reset(); }
+		assert.deepStrictEqual(fs.readdirSync(exports), ['existing']);
+	}
+	assert.deepStrictEqual(fs.readdirSync(saved).sort(), [id + '.console.json', id + '.json', 'unrelated.txt']);
+});
+test('export refuses a folder created just before publishing', () => {
+	const exports = path.join(root, 'competing exports');
+	fs.mkdirSync(exports);
+	const out = path.join(fs.realpathSync(exports), 'capture');
+	const preload = path.join(root, 'claim-export-destination.cjs');
+	fs.writeFileSync(preload, `
+		const fs = require('node:fs/promises');
+		const { mkdirSync } = require('node:fs');
+		const out = process.argv[process.argv.indexOf('--out') + 1];
+		for (const [method, outputIndex] of [['mkdir', 0], ['rename', 1]]) {
+			const original = fs[method];
+			fs[method] = (...args) => {
+				if (args[outputIndex] === out) mkdirSync(out);
+				return original(...args);
+			};
+		}
+	`);
+	const result = spawnSync(process.execPath, ['--require', preload, cli, 'export', '--project', project, '--id', id, '--out', out], {
+		cwd: root, encoding: 'utf8', timeout: 5000, env: { ...process.env, NODE_OPTIONS: '' }
+	});
+	assert.ifError(result.error);
+	failure(result, 'output_exists');
+	assert.deepStrictEqual(fs.readdirSync(out), []);
+	assert.deepStrictEqual(fs.readdirSync(exports), ['capture']);
+});
 test('help is usable without a project and repeated reads leave all source bytes unchanged', () => {
 	assert.strictEqual(run('--help').status, 0);
 	assert.match(run('--help').stdout, /Default scope: saved/);
