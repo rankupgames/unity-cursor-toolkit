@@ -42,16 +42,41 @@ IDs come from the recorder. Reads never accept an arbitrary filesystem path.
 Artifacts live in `Library/UnityCursorToolkit/PlaySessions`. Disable capture with
 `configure` and `enabled:false`; existing evidence remains on disk.
 
+## Static field capture
+
+Static capture is off when Unity starts. In Unity, open **Tools > Unity Cursor
+Toolkit > Static Capture**. Enter the exact names of the project assemblies you
+want to scan, separated by commas. Choose a field limit from 1 to 1,000 and a
+time limit from 1 to 100 ms, then select **Start capture**. Unity and system
+assemblies are excluded. A scan that reaches either limit discards that snapshot.
+Select **Stop capture** to clear the report and disable the capture hooks. Script
+compilation also stops capture.
+
+The Editor takes a snapshot when leaving Edit Mode, entering Play Mode, leaving
+Play Mode, and returning to Edit Mode. The window shows the latest comparison
+between consecutive transitions. A missing or skipped snapshot makes the
+comparison incomplete. **Carried** means the fingerprint stayed the
+same. **Reset** means it changed. **Added** and **Removed** mean the field appeared
+in only one snapshot. **Unreadable** includes a reason, such as an unsupported
+type or a static initializer. Arrays and exact .NET `List`, `Dictionary`,
+`HashSet`, `Queue`, and `Stack` types are compared by element count. The Unity
+window shows each field's before and after fingerprints or the reason it was
+unreadable or absent. The Editor keeps these results in memory.
+[Windows Unity 6.3 proof](../experiments/coreclr-package-audit/results/2026-11-28-6000.3.9f1-static-capture.json)
+
 ## Snapshot meaning
 
-Each object records its captured instance ID, scene handle, name, layer/tag, active
-state, world/local transforms, parent ID, child count and actual sibling index.
-Component rows retain their actual slot, type, instance ID and available enabled
-state. Missing script slots, missing required components, unassigned references
-and broken serialized object references are distinct. No serialized string or
-configuration values are collected. An intentional unassigned field is not itself
-a bug. Instance IDs and scene handles identify this captured Editor state; they
-are not durable identities after objects are destroyed or a session restarts.
+Each object records its captured ID, scene handle, name, layer, tag, active state,
+world and local transforms, parent ID, child count and sibling index. Component
+rows retain their slot, type, ID and available enabled state. The capture distinguishes
+missing scripts, missing required components, unassigned references and broken
+references. Serialized strings and configuration values stay out of the capture.
+
+Unity 6.5 and newer record object, component and reference IDs as `entityId`
+strings. Object rows also use `parentEntityId` and `sceneHandleId`. Console matches
+and candidate lists retain the string IDs when available. Older captures retain
+their numeric IDs and remain readable. Comparisons keep both forms distinct and
+preserve every digit in string IDs. Treat these IDs as local to the saved session.
 
 The threaded error callback cannot safely capture a Unity world or identify a
 native Console occurrence. Snapshots are next-safe-tick observations with UTC,
@@ -109,7 +134,7 @@ observations, capture references and sequence gaps. It does not invent occurrenc
 timestamps omitted by error grouping. `compare` reports changed/added/absent
 captured object IDs within one session; an absent row is not proof of destruction
 when capture limits apply. Across sessions it reports exact-block shared/unique byte counts and states
-that object identity comparison is unavailable. Reused instance IDs never imply
+that object identity comparison is unavailable. Reused IDs never imply
 shared objects across sessions. Capture truncation flags remain visible.
 
 Native source checks are available under

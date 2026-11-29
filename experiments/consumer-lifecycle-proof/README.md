@@ -1,18 +1,24 @@
 # Consumer lifetime proof
 
-This disposable proof protects terminal command result retention without retaining the command handler target. It runs a negative fixture with only the two-line handler release reverted, then the canonical package. Each run registers a captured instance handler, runs success/failure/cancel, unregisters its name, and tests a weak reference after terminal status remains readable. It does not inspect the handler field to declare success.
+This disposable proof checks that terminal results stay readable and their handler targets can be collected. The negative control removes the terminal handler release from the fixture. Both variants register instance handlers, run success, failure and cancellation, unregister their names, and check the targets through weak references.
 
-The fixed fixture then changes only its consumer assembly twice. Owner lifecycle callbacks unregister that consumer's command and patch callback, then register the replacement. A CoreCLR IL-patch refusal invokes the existing completion event; exactly one current callback must run. Registry identity, coordinator generation and assembly MVIDs distinguish retained package statics from ordinary reconstruction. Source reload alone does not establish selective retention: the evidence reports the observed path.
+The fixed fixture then changes only its consumer assembly twice. The outgoing owner unregisters its command and unsubscribes from patch completion. The new owner registers the replacement. On Mono, an empty Edit Mode patch request invokes the completion event without changing any methods. The fixture also checks that an unrelated registration survives Play entry and exit with domain reload disabled. Registry identity, coordinator generation and assembly MVIDs record whether Unity retained the package state or reconstructed it.
 
-Run on Windows with the reviewed exact Editor:
+Run the Mono proof on Windows with the exact Unity 6.3 Editor:
 
 ```powershell
-node experiments/consumer-lifecycle-proof/run-proof.js --editor $env:UCT_UNITY7_EDITOR --editor-version 7000.0.0a7 --editor-revision 581996e1a8f7
+node experiments/consumer-lifecycle-proof/run-proof.js --editor $env:UCT_UNITY_EDITOR --editor-version 6000.3.9f1 --editor-revision 7a9955a4f2fa
 ```
 
 The runner checks executable metadata before creating TEMP fixtures. It uses shipped built-in modules and the local package, installs no registry packages, and changes only owned fixture code and play settings. Startup is bounded to 180 seconds and execution to 160 seconds. Metadata, process queries and forced cleanup helpers each have a 10-second timeout. Normal shutdown requires the fixture quitting marker, exit code zero, and absence of processes whose command line names the exact fixture. Failure-only forced cleanup targets the owned Editor PID tree and is never recorded as normal shutdown.
 
-Only structured observations are persisted under evidence. Raw Editor logs stay in TEMP. Successful fixtures are deleted after a fresh scoped process query; failed fixtures remain available for diagnosis.
+Structured observations are saved under `evidence/`. Both disposable fixtures and their raw Editor logs are retained in TEMP.
+
+## Mono result
+
+The [November 28, 2026 observation](evidence/2026-11-28T11-19-31-026Z/observation.json) ran on Windows Unity `6000.3.9f1_7a9955a4f2fa`. The fixture copied the working-tree package. Its `Runtime` and `Editor/HotReload` code matched `5f6484104f80fcde699d2d5c4b8240c8f6a3c42d`, and it also held uncommitted Editor edits outside those directories. The negative control retained three handler targets. The shipped runner released all three while their success, failure and cancellation results stayed readable. The unrelated registration survived both Play Mode transitions. Two source reloads replaced the consumer assembly, and v1, v2 and v3 each returned their own version and received one patch callback. Each fixture exited with code zero and left no owned Editor process. Both reloads reconstructed static state.
+
+## Earlier CoreCLR result
 
 Observed on Windows, Unity 7000.0.0a7_581996e1a8f7:
 

@@ -93,6 +93,58 @@ async function main() {
   validation = { ...validation, requestId: 'fixture-request', pending: true, success: false }; await monitor.poll(); assert.strictEqual(monitor.status.pending, true);
   validation = { ...validation, pending: false, success: true }; await monitor.poll(); assert.strictEqual(monitor.status.state, 'compiled'); assert.strictEqual(monitor.status.success, true); monitor.dispose();
  });
+ await test('a project reply must identify a positive integer Editor process to prove recovery', async () => {
+  for (const editorPid of [undefined, '101', 0, 1.5]) {
+   const monitor = new EditorRecoveryMonitor({ send() {}, request: async () => ({ result: { ...project, editorPid } }) },
+    { projectRoot: root, automatic: false, readValidation: () => undefined });
+   try {
+    monitor.recover();
+    const result = await monitor.poll();
+    assert.strictEqual(result.state, 'project_mismatch');
+    assert.strictEqual(result.bridgeRecovered, false);
+   } finally { monitor.dispose(); }
+  }
+ });
+ await test('compile completion cannot come from another or unidentified Editor process', async () => {
+  for (const editorPid of [202, undefined]) {
+   const validation = { ...project, editorPid, requestId: 'current', pending: false, success: true, compileSucceeded: true };
+   const monitor = new EditorRecoveryMonitor({ send() {}, request: async (_, args) => ({ result: args.toolName === 'project_info' ? project : validation }) },
+    { projectRoot: root, automatic: false, readValidation: () => undefined });
+   try {
+    monitor.recover('compile_pending', 'current');
+    const result = await monitor.poll();
+    assert.strictEqual(result.state, 'project_mismatch');
+    assert.strictEqual(result.bridgeRecovered, false);
+    assert.strictEqual(result.compileSucceeded, false);
+   } finally { monitor.dispose(); }
+  }
+ });
+ await test('a separate project reply cannot replace the process that owns an active compile', async () => {
+  const validation = { ...project, requestId: 'current', pending: false, success: true, compileSucceeded: true };
+  const monitor = new EditorRecoveryMonitor({ send() {}, request: async (_, args) => ({ result: args.toolName === 'project_info' ? project : validation }) },
+   { projectRoot: root, automatic: false, readValidation: () => undefined });
+  try {
+   monitor.observe('project_info', project);
+   monitor.recover('compile_pending', 'current');
+   monitor.observe('project_info', { ...project, editorPid: 202 });
+   assert.strictEqual((await monitor.poll()).state, 'compiled');
+  } finally { monitor.dispose(); }
+ });
+ await test('an unverified focus target cannot replace the selected Editor process', async () => {
+  let now = 0, responding = false;
+  const monitor = new EditorRecoveryMonitor({ send() {}, request: async () => responding ? { result: project } : null },
+   { projectRoot: root, automatic: false, now: () => now, readValidation: () => undefined,
+    focusEditor: async () => ({ state: 'mismatch', pid: 202, reason: 'fixture lock owner changed' }) });
+  try {
+   monitor.observe('project_info', project);
+   monitor.recover();
+   now = 6000;
+   assert.strictEqual((await monitor.poll()).state, 'mismatch');
+   responding = true;
+   monitor.recover();
+   assert.strictEqual((await monitor.poll()).state, 'recovered');
+  } finally { monitor.dispose(); }
+ });
  await test('saved compiler failures stop only the active compile request', async () => {
   const now = Date.now();
   let reads = 0;

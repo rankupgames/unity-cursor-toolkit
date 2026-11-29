@@ -1,0 +1,278 @@
+{
+  "checkedAt": "2026-11-28T11:19:31.026Z",
+  "editorVersion": "6000.3.9f1",
+  "editorRevision": "7a9955a4f2fa",
+  "platform": "win32",
+  "passed": true,
+  "source": {
+    "runner": "62b9cda5af28bd59c34e577dd5ba3f2d48306c4fac6d957792f1c629a89639c9",
+    "consumer": "48f28c3412e878e979c7f75a95e5daf66b09e66e47809f7083b1bea90a65998b",
+    "coordinator": "889ba063b974634aed5db6c18b25288014578d299f41cdcdffb943dbf095982d",
+    "proofScript": "833854b4f901786e8213394d325c640a4cab3a43de8078d56772ef3a981d8a86"
+  },
+  "baseline": {
+    "runnerFailure": "",
+    "foreignEventCount": 0,
+    "variant": "baseline",
+    "exitCode": 0,
+    "spawnError": "",
+    "forcedCleanup": false,
+    "normalExitConfirmed": true,
+    "remainingOwnedPids": [],
+    "observation": {
+      "variant": "baseline",
+      "phase": "exit",
+      "editorVersion": "6000.3.9f1",
+      "failure": "",
+      "ownerRun": "",
+      "pid": 21680,
+      "originalOptions": 0,
+      "deadline": 639314616843412100,
+      "collectAfter": 639314615358863000,
+      "originalEnabled": false,
+      "terminalHandlersCollected": false,
+      "passed": false,
+      "beforePlay": {
+        "generation": "844edd3fb55648a181c82c055880b9b0",
+        "runtimeMvid": "c2b40e69-f78c-4720-8ae0-265286cfcf6f",
+        "editorMvid": "6bc61f9d-a156-4b4d-ae67-cf3d215bef17",
+        "coordinatorMvid": "5a7f53c3-667d-439b-bc1e-ab3ce47022ab",
+        "consumerMvid": "adf84dcd-ef06-4810-8743-b20a7968e09c",
+        "registry": 1390430676
+      },
+      "afterPlay": {
+        "generation": "844edd3fb55648a181c82c055880b9b0",
+        "runtimeMvid": "c2b40e69-f78c-4720-8ae0-265286cfcf6f",
+        "editorMvid": "6bc61f9d-a156-4b4d-ae67-cf3d215bef17",
+        "coordinatorMvid": "5a7f53c3-667d-439b-bc1e-ab3ce47022ab",
+        "consumerMvid": "adf84dcd-ef06-4810-8743-b20a7968e09c",
+        "registry": 1390430676
+      },
+      "afterPlayExit": {
+        "generation": "",
+        "runtimeMvid": "",
+        "editorMvid": "",
+        "coordinatorMvid": "",
+        "consumerMvid": "",
+        "registry": 0
+      },
+      "cases": [
+        {
+          "mode": "success",
+          "runId": "proof_transient_success_1_639314615348813255",
+          "snapshot": "{\"success\":true,\"runId\":\"proof_transient_success_1_639314615348813255\",\"commandName\":\"proof.transient.success\",\"executionMode\":\"play\",\"status\":\"Succeeded\",\"result\":{\"success\":true,\"message\":\"transient success\",\"data\":{\"marker\":\"success\"}}}",
+          "collected": false
+        },
+        {
+          "mode": "failure",
+          "runId": "proof_transient_failure_2_639314615348848256",
+          "snapshot": "{\"success\":false,\"runId\":\"proof_transient_failure_2_639314615348848256\",\"commandName\":\"proof.transient.failure\",\"executionMode\":\"play\",\"status\":\"Failed\",\"result\":{\"success\":false,\"message\":\"command_handler_failed: System.InvalidOperationException: transient failure\\r\\n  at UCT.Consumer.Owner+TransientTarget+<Run>d__2.MoveNext () [0x0005b] in <disposable-project>\\\\Assets\\\\Consumer\\\\Consumer.cs:95 \\r\\n  at UnityCursorToolkit.AgentCommands.AgentCommandRunner+RunState.AdvanceOwned (System.Boolean synchronous, System.Object& yielded) [0x0015b] in .\\\\Packages\\\\com.rankupgames.unity-cursor-toolkit\\\\Runtime\\\\AgentCommands\\\\AgentCommandRunner.cs:350 \",\"data\":null}}",
+          "collected": false
+        },
+        {
+          "mode": "cancel",
+          "runId": "proof_transient_cancel_3_639314615348853007",
+          "snapshot": "{\"success\":false,\"runId\":\"proof_transient_cancel_3_639314615348853007\",\"commandName\":\"proof.transient.cancel\",\"executionMode\":\"play\",\"status\":\"Canceled\",\"result\":{\"success\":false,\"message\":\"Command run canceled.\",\"data\":null}}",
+          "collected": false
+        }
+      ],
+      "reloads": []
+    },
+    "events": [
+      {
+        "phase": "initializing",
+        "version": "v1",
+        "removed": false,
+        "pid": 21680
+      },
+      {
+        "phase": "unloading",
+        "version": "v1",
+        "removed": true,
+        "pid": 21680
+      }
+    ],
+    "expectedOldFailure": true
+  },
+  "fixed": {
+    "runnerFailure": "",
+    "foreignEventCount": 0,
+    "variant": "fixed",
+    "exitCode": 0,
+    "spawnError": "",
+    "forcedCleanup": false,
+    "normalExitConfirmed": true,
+    "remainingOwnedPids": [],
+    "observation": {
+      "variant": "fixed",
+      "phase": "exit",
+      "editorVersion": "6000.3.9f1",
+      "failure": "",
+      "ownerRun": "editor_proof_consumer_version_1_639314615669630584",
+      "pid": 25888,
+      "originalOptions": 0,
+      "deadline": 639314617088473600,
+      "collectAfter": 639314615604748500,
+      "originalEnabled": false,
+      "terminalHandlersCollected": true,
+      "passed": true,
+      "beforePlay": {
+        "generation": "018253dd108c4626b21c4a3d63201b84",
+        "runtimeMvid": "35ae4682-7c08-4111-8d1d-dfc28c61af94",
+        "editorMvid": "6bc61f9d-a156-4b4d-ae67-cf3d215bef17",
+        "coordinatorMvid": "ce3715af-7310-4324-a896-55f175016544",
+        "consumerMvid": "f895c955-6e2b-4084-adc1-5a8e52a91efd",
+        "registry": 1228967598
+      },
+      "afterPlay": {
+        "generation": "018253dd108c4626b21c4a3d63201b84",
+        "runtimeMvid": "35ae4682-7c08-4111-8d1d-dfc28c61af94",
+        "editorMvid": "6bc61f9d-a156-4b4d-ae67-cf3d215bef17",
+        "coordinatorMvid": "ce3715af-7310-4324-a896-55f175016544",
+        "consumerMvid": "f895c955-6e2b-4084-adc1-5a8e52a91efd",
+        "registry": 1228967598
+      },
+      "afterPlayExit": {
+        "generation": "018253dd108c4626b21c4a3d63201b84",
+        "runtimeMvid": "35ae4682-7c08-4111-8d1d-dfc28c61af94",
+        "editorMvid": "6bc61f9d-a156-4b4d-ae67-cf3d215bef17",
+        "coordinatorMvid": "ce3715af-7310-4324-a896-55f175016544",
+        "consumerMvid": "f895c955-6e2b-4084-adc1-5a8e52a91efd",
+        "registry": 1228967598
+      },
+      "cases": [
+        {
+          "mode": "success",
+          "runId": "proof_transient_success_1_639314615594678579",
+          "snapshot": "{\"success\":true,\"runId\":\"proof_transient_success_1_639314615594678579\",\"commandName\":\"proof.transient.success\",\"executionMode\":\"play\",\"status\":\"Succeeded\",\"result\":{\"success\":true,\"message\":\"transient success\",\"data\":{\"marker\":\"success\"}}}",
+          "collected": true
+        },
+        {
+          "mode": "failure",
+          "runId": "proof_transient_failure_2_639314615594728574",
+          "snapshot": "{\"success\":false,\"runId\":\"proof_transient_failure_2_639314615594728574\",\"commandName\":\"proof.transient.failure\",\"executionMode\":\"play\",\"status\":\"Failed\",\"result\":{\"success\":false,\"message\":\"command_handler_failed: System.InvalidOperationException: transient failure\\r\\n  at UCT.Consumer.Owner+TransientTarget+<Run>d__2.MoveNext () [0x0005b] in <disposable-project>\\\\Assets\\\\Consumer\\\\Consumer.cs:95 \\r\\n  at UnityCursorToolkit.AgentCommands.AgentCommandRunner+RunState.AdvanceOwned (System.Boolean synchronous, System.Object& yielded) [0x0015b] in .\\\\Packages\\\\com.rankupgames.unity-cursor-toolkit\\\\Runtime\\\\AgentCommands\\\\AgentCommandRunner.cs:350 \",\"data\":null}}",
+          "collected": true
+        },
+        {
+          "mode": "cancel",
+          "runId": "proof_transient_cancel_3_639314615594733582",
+          "snapshot": "{\"success\":false,\"runId\":\"proof_transient_cancel_3_639314615594733582\",\"commandName\":\"proof.transient.cancel\",\"executionMode\":\"play\",\"status\":\"Canceled\",\"result\":{\"success\":false,\"message\":\"Command run canceled.\",\"data\":null}}",
+          "collected": true
+        }
+      ],
+      "reloads": [
+        {
+          "expected": "v2",
+          "before": {
+            "generation": "018253dd108c4626b21c4a3d63201b84",
+            "runtimeMvid": "35ae4682-7c08-4111-8d1d-dfc28c61af94",
+            "editorMvid": "6bc61f9d-a156-4b4d-ae67-cf3d215bef17",
+            "coordinatorMvid": "ce3715af-7310-4324-a896-55f175016544",
+            "consumerMvid": "f895c955-6e2b-4084-adc1-5a8e52a91efd",
+            "registry": 1228967598
+          },
+          "after": {
+            "generation": "1d02d313cd5d41e2a11ece555e6ab006",
+            "runtimeMvid": "35ae4682-7c08-4111-8d1d-dfc28c61af94",
+            "editorMvid": "6bc61f9d-a156-4b4d-ae67-cf3d215bef17",
+            "coordinatorMvid": "ce3715af-7310-4324-a896-55f175016544",
+            "consumerMvid": "84b85be6-6b74-40a9-963d-3f4f1b3d397a",
+            "registry": 462215488
+          },
+          "retained": false
+        },
+        {
+          "expected": "v3",
+          "before": {
+            "generation": "1d02d313cd5d41e2a11ece555e6ab006",
+            "runtimeMvid": "35ae4682-7c08-4111-8d1d-dfc28c61af94",
+            "editorMvid": "6bc61f9d-a156-4b4d-ae67-cf3d215bef17",
+            "coordinatorMvid": "ce3715af-7310-4324-a896-55f175016544",
+            "consumerMvid": "84b85be6-6b74-40a9-963d-3f4f1b3d397a",
+            "registry": 462215488
+          },
+          "after": {
+            "generation": "3d666c26eb3f4b5b91d340bf6226413d",
+            "runtimeMvid": "35ae4682-7c08-4111-8d1d-dfc28c61af94",
+            "editorMvid": "6bc61f9d-a156-4b4d-ae67-cf3d215bef17",
+            "coordinatorMvid": "ce3715af-7310-4324-a896-55f175016544",
+            "consumerMvid": "daadc0ab-703f-437e-a171-345472202e73",
+            "registry": -1360231924
+          },
+          "retained": false
+        }
+      ]
+    },
+    "events": [
+      {
+        "phase": "initializing",
+        "version": "v1",
+        "removed": false,
+        "pid": 25888
+      },
+      {
+        "phase": "patch_request",
+        "version": "v1"
+      },
+      {
+        "phase": "patch",
+        "version": "v1",
+        "removed": false,
+        "pid": 25888
+      },
+      {
+        "phase": "unloading",
+        "version": "v1",
+        "removed": true,
+        "pid": 25888
+      },
+      {
+        "phase": "initializing",
+        "version": "v2",
+        "removed": false,
+        "pid": 25888
+      },
+      {
+        "phase": "patch_request",
+        "version": "v2"
+      },
+      {
+        "phase": "patch",
+        "version": "v2",
+        "removed": false,
+        "pid": 25888
+      },
+      {
+        "phase": "unloading",
+        "version": "v2",
+        "removed": true,
+        "pid": 25888
+      },
+      {
+        "phase": "initializing",
+        "version": "v3",
+        "removed": false,
+        "pid": 25888
+      },
+      {
+        "phase": "patch_request",
+        "version": "v3"
+      },
+      {
+        "phase": "patch",
+        "version": "v3",
+        "removed": false,
+        "pid": 25888
+      },
+      {
+        "phase": "unloading",
+        "version": "v3",
+        "removed": true,
+        "pid": 25888
+      }
+    ],
+    "ownerHooksPassed": true,
+    "selectiveRetentionObserved": false,
+    "playRegistrationsRetained": true
+  }
+}

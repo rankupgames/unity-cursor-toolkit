@@ -1,0 +1,52 @@
+{
+  "sourceRevision": "fec1a419b07d9ec21699b339c64561e629f1c6d4",
+  "editorVersion": "6000.3.9f1",
+  "platform": "windows-x64",
+  "project": "CursorUnityTool",
+  "fixture": "Archived package and sample assets with synthetic static fields in a disposable project.",
+  "snapshot": {
+    "observedAt": "2026-11-28T03:40:57.091Z",
+    "exitCode": 0,
+    "maxFields": 1000,
+    "maxScanMilliseconds": 10,
+    "verified": [
+      "Disabled capture returns no snapshot",
+      "User assembly allowlist and system assembly exclusion",
+      "Stable and changing fingerprints",
+      "Unreadable fields and supported array length",
+      "Field and time budgets discard the snapshot and warn once",
+      "Carried, reset, added, removed and unreadable classifications"
+    ],
+    "samples": [
+      {"scanDurationMs": 1.5358, "totalCaptureMilliseconds": 1.6835, "fieldCount": 28, "complete": true},
+      {"scanDurationMs": 1.4989, "totalCaptureMilliseconds": 1.5165, "fieldCount": 28, "complete": true},
+      {"scanDurationMs": 5.0769, "totalCaptureMilliseconds": 5.0959, "fieldCount": 28, "complete": true},
+      {"scanDurationMs": 2.8134, "totalCaptureMilliseconds": 2.8307, "fieldCount": 28, "complete": true},
+      {"scanDurationMs": 4.3444, "totalCaptureMilliseconds": 4.3624, "fieldCount": 28, "complete": true},
+      {"scanDurationMs": 2.3903, "totalCaptureMilliseconds": 2.4067, "fieldCount": 28, "complete": true},
+      {"scanDurationMs": 4.3596, "totalCaptureMilliseconds": 4.375, "fieldCount": 28, "complete": true},
+      {"scanDurationMs": 1.1636, "totalCaptureMilliseconds": 1.1772, "fieldCount": 28, "complete": true},
+      {"scanDurationMs": 1.5431, "totalCaptureMilliseconds": 1.5531, "fieldCount": 28, "complete": true},
+      {"scanDurationMs": 1.3253, "totalCaptureMilliseconds": 1.3396, "fieldCount": 28, "complete": true}
+    ]
+  },
+  "transitions": {
+    "observedAt": "2026-11-28T03:41:29.765Z",
+    "exitCode": 0,
+    "fieldCapWarnings": 5,
+    "reports": [
+      {"round": "fast", "transition": "ExitingEditMode", "beforeTransition": "", "complete": false, "fieldCount": 0, "incompleteReason": "missing_before"},
+      {"round": "fast", "transition": "EnteredPlayMode", "beforeTransition": "ExitingEditMode", "complete": true, "fieldCount": 5, "retainedFixture": "carried", "resetFixture": "reset"},
+      {"round": "fast", "transition": "ExitingPlayMode", "beforeTransition": "EnteredPlayMode", "complete": true, "fieldCount": 5, "retainedFixture": "carried", "resetFixture": "carried"},
+      {"round": "fast", "transition": "EnteredEditMode", "beforeTransition": "ExitingPlayMode", "complete": true, "fieldCount": 5, "retainedFixture": "carried", "resetFixture": "carried"},
+      {"round": "cap", "transition": "ExitingEditMode", "beforeTransition": "", "complete": false, "fieldCount": 0, "incompleteReason": "missing_before"},
+      {"round": "cap", "transition": "EnteredPlayMode", "beforeTransition": "ExitingEditMode", "complete": false, "fieldCount": 0, "incompleteReason": "snapshot_skipped"},
+      {"round": "cap", "transition": "ExitingPlayMode", "beforeTransition": "EnteredPlayMode", "complete": false, "fieldCount": 0, "incompleteReason": "snapshot_skipped"},
+      {"round": "cap", "transition": "EnteredEditMode", "beforeTransition": "ExitingPlayMode", "complete": false, "fieldCount": 0, "incompleteReason": "snapshot_skipped"},
+      {"round": "mono", "transition": "ExitingEditMode", "beforeTransition": "", "complete": false, "fieldCount": 0, "incompleteReason": "missing_before"},
+      {"round": "mono", "transition": "EnteredPlayMode", "beforeTransition": "ExitingEditMode", "complete": true, "fieldCount": 5, "retainedFixture": "reset", "resetFixture": "reset"},
+      {"round": "mono", "transition": "ExitingPlayMode", "beforeTransition": "EnteredPlayMode", "complete": true, "fieldCount": 5, "retainedFixture": "carried", "resetFixture": "carried"},
+      {"round": "mono", "transition": "EnteredEditMode", "beforeTransition": "ExitingPlayMode", "complete": true, "fieldCount": 5, "retainedFixture": "carried", "resetFixture": "carried"}
+    ]
+  }
+}

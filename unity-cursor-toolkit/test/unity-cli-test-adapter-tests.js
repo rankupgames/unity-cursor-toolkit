@@ -6,6 +6,7 @@ const path = require('path');
 const os = require('os');
 const cp = require('child_process');
 const { EventEmitter } = require('events');
+const { mock } = require('node:test');
 const { UnityCliAdapter } = require('../out/core/unityCliAdapter');
 const { UnityCliTestAdapter } = require('../out/core/unityCliTestAdapter');
 const captures = path.resolve(__dirname, '../../experiments/unity-cli-baseline/captures');
@@ -56,8 +57,11 @@ async function withFixture(run, settings = {}) {
 		process.nextTick(() => {
 			let data, result = { exitCode: 0 };
 			if (args[0] === 'version') data = { version: settings.version || '1.0.0-beta.12' };
-			else if (args[0] === 'editors') data = settings.inventory === undefined
-				? [{ version: '6000.6.4f1', architecture: 'x86_64', location: fixture.editor, modules: '' }] : settings.inventory;
+			else if (args[0] === 'editors') {
+				settings.onInventory?.(fixture);
+				data = settings.inventory === undefined
+					? [{ version: '6000.6.4f1', architecture: 'x86_64', location: fixture.editor, modules: '' }] : settings.inventory;
+			}
 			else {
 				assert.strictEqual(args[0], 'test');
 				const output = args[args.indexOf('--output') + 1];
@@ -161,13 +165,76 @@ async function main() {
 		['missing exact Editor', [{ version: '6000.3.9f1' }], 'missing_editor'],
 		['missing inventory', null, 'test_metadata_unavailable'],
 		['missing module metadata', [{ version: '6000.6.4f1', architecture: 'x86_64', location: process.execPath }], 'test_metadata_unavailable'],
-		['ambiguous exact Editor', [{ version: '6000.6.4f1' }, { version: '6000.6.4f1' }], 'test_metadata_unavailable']
-	]) await test(name + ' refuses before test spawn', () => withFixture(async ({ adapter, request, calls }) => { code(await adapter.runTests(request), expected); assert.ok(!calls.some(c => c.args[0] === 'test')); }, { inventory }));
-	await test('missing registry/package metadata refuses before tests and leaves package files unchanged', () => withFixture(async ({ adapter, request, project, calls }) => {
-		const manifest = path.join(project, 'Packages/manifest.json'), lock = path.join(project, 'Packages/packages-lock.json'), originalManifest = fs.readFileSync(manifest);
-		const data = JSON.parse(fs.readFileSync(lock)); delete data.dependencies['com.unity.test-framework'].url; fs.writeFileSync(lock, JSON.stringify(data));
-		const originalLock = fs.readFileSync(lock); code(await adapter.runTests(request), 'missing_module');
-		assert.deepStrictEqual(fs.readFileSync(manifest), originalManifest); assert.deepStrictEqual(fs.readFileSync(lock), originalLock); assert.ok(!calls.some(c => c.args[0] === 'test'));
+		['ambiguous exact Editor', [
+			{ version: '6000.6.4f1', architecture: 'x86_64', location: process.execPath, modules: 'Windows' },
+			{ version: '6000.6.4f1', architecture: 'arm64', location: path.join(path.dirname(process.execPath), 'armEditor.exe'), modules: 'iOS' }
+		], 'ambiguous_editor']
+	]) await test(name + ' refuses before test spawn', () => withFixture(async ({ adapter, request, calls }) => {
+		const result = await adapter.runTests({ ...request, onSelected: () => assert.fail('Unexpected Editor selection') });
+		code(result, expected);
+		assert.strictEqual(result.editorVersion, '6000.6.4f1');
+		assert.deepStrictEqual(calls.map(call => call.args[0]), ['version', 'editors']);
+	}, { inventory }));
+	await test('missing CLI refuses without spawning a process', () => withFixture(async ({ root, request, calls }) => {
+		const adapter = new UnityCliTestAdapter(new UnityCliAdapter(path.join(root, 'missing', 'unity.exe')));
+		code(await adapter.runTests(request), 'cli_not_found'); assert.strictEqual(calls.length, 0);
+	}));
+	await test('stale Editor path refuses before test spawn with an Editor error', () => withFixture(async ({ adapter, request, editor, calls }) => {
+		fs.unlinkSync(editor);
+		code(await adapter.runTests(request), 'missing_editor'); assert.deepStrictEqual(calls.map(call => call.args[0]), ['version', 'editors']);
+	}));
+	await test('project version changes during inventory refuse before test spawn with a project error', () => withFixture(async ({ adapter, request, calls }) => {
+		code(await adapter.runTests(request), 'invalid_project'); assert.deepStrictEqual(calls.map(call => call.args[0]), ['version', 'editors']);
+	}, { onInventory: ({ project }) => fs.writeFileSync(path.join(project, 'ProjectSettings/ProjectVersion.txt'), 'm_EditorVersion: 6000.6.9f1\n') }));
+	for (const [expected, change] of [
+		['invalid_project', project => fs.writeFileSync(path.join(project, 'ProjectSettings/ProjectVersion.txt'), 'm_EditorVersion: 6000.6.9f1\n')],
+		['project_locked', project => {
+			fs.mkdirSync(path.join(project, 'Temp'));
+			fs.writeFileSync(path.join(project, 'Temp/UnityLockfile'), '');
+		}]
+	]) await test('project becoming ' + expected + ' during selection refuses before test spawn', () => withFixture(async ({ adapter, request, project, calls }) => {
+		const result = await adapter.runTests({ ...request, onSelected: () => change(project) });
+		code(result, expected);
+		assert.deepStrictEqual(calls.map(call => call.args[0]), ['version', 'editors']);
+	}));
+	for (const missing of ['com.unity.test-framework', 'com.unity.ext.nunit']) {
+		await test('unresolved ' + missing + ' names its package and Editor before test spawn', () => withFixture(async ({ adapter, request, project, calls }) => {
+			const manifest = path.join(project, 'Packages/manifest.json'), lock = path.join(project, 'Packages/packages-lock.json'), originalManifest = fs.readFileSync(manifest);
+			const data = JSON.parse(fs.readFileSync(lock)); delete data.dependencies[missing].url; fs.writeFileSync(lock, JSON.stringify(data));
+			const originalLock = fs.readFileSync(lock);
+			const result = await adapter.runTests({ ...request, onSelected: () => assert.fail('Unexpected Editor selection') });
+			code(result, 'missing_module');
+			assert.strictEqual(result.editorVersion, '6000.6.4f1');
+			assert.ok(result.error.message.includes(missing));
+			assert.ok(result.error.recovery.includes(missing));
+			assert.ok(result.error.recovery.includes(result.editorVersion));
+			assert.deepStrictEqual(fs.readFileSync(manifest), originalManifest);
+			assert.deepStrictEqual(fs.readFileSync(lock), originalLock);
+			assert.deepStrictEqual(calls.map(call => call.args[0]), ['version', 'editors']);
+		}));
+	}
+	await test('local test packages must match the resolved package-lock directory', () => withFixture(async ({ adapter, request, project, calls }) => {
+		const name = 'com.unity.test-framework';
+		const manifest = path.join(project, 'Packages/manifest.json'), lock = path.join(project, 'Packages/packages-lock.json');
+		const manifestData = JSON.parse(fs.readFileSync(manifest)), lockData = JSON.parse(fs.readFileSync(lock));
+		for (const folder of ['Local Framework', 'Stale Framework']) {
+			const directory = path.join(project, folder);
+			fs.mkdirSync(directory);
+			fs.writeFileSync(path.join(directory, 'package.json'), JSON.stringify({ name, version: '1.8.0' }));
+		}
+		manifestData.dependencies[name] = 'file:../Local Framework';
+		lockData.dependencies[name] = { source: 'local', version: 'file:../Stale Framework' };
+		fs.writeFileSync(manifest, JSON.stringify(manifestData));
+		fs.writeFileSync(lock, JSON.stringify(lockData));
+		const result = await adapter.runTests(request);
+		code(result, 'missing_module');
+		assert.ok(result.error.recovery.includes(name));
+		assert.deepStrictEqual(calls.map(call => call.args[0]), ['version', 'editors']);
+
+		lockData.dependencies[name].version = 'file:' + path.join(project, 'Local Framework').replaceAll('\\', '/');
+		fs.writeFileSync(lock, JSON.stringify(lockData));
+		assert.strictEqual((await adapter.runTests(request)).status, 'completed');
+		assert.strictEqual(calls.at(-1).args[0], 'test');
 	}));
 	for (const [name, native, expected] of [
 		['recorded argument refusal', capture('test-list'), 'invalid_arguments'],
@@ -196,9 +263,17 @@ async function main() {
 	}
 	await test('valid zero-test report returns actionable no_tests instead of an empty pass or malformed report', () => withFixture(async ({adapter,request}) => { code(await adapter.runTests(request), 'no_tests'); }, {report:'<test-run total="0" passed="0" failed="0" skipped="0" inconclusive="0" duration="0" result="Passed" />'}));
 	await test('success provenance cannot redirect report to an unrelated path', () => withFixture(async ({ adapter, request }) => { code(await adapter.runTests(request), 'invalid_results'); }, { provenance: false }));
-	await test('cancelled NUnit leaves map to not_run and preserve summary total', () => withFixture(async ({ adapter, request }) => {
-		const result = await adapter.runTests(request); code(result, 'cancelled'); assert.strictEqual(result.status, 'cancelled'); assert.strictEqual(result.tests[0].status, 'not_run'); assert.strictEqual(result.summary.notRun, 1); assert.strictEqual(result.summary.total, 1);
-	}, { report: passXml.replace(/result="Passed"/g, 'result="Cancelled"').replace('passed="1"', 'passed="0"').replace('total="1"', 'total="1" not-run="1"') }));
+	await test('cancelled NUnit leaves map to not_run and preserve summary total', async () => {
+		const direct = passXml.replace(/result="Passed"/g, 'result="Cancelled"').replace('passed="1"', 'passed="0"').replace('total="1"', 'total="1" not-run="1"');
+		const labelled = direct.replace(/result="Cancelled"/g, 'result="Skipped" label="Cancelled"').replace(' not-run="1"', '').replace('skipped="0"', 'skipped="1"');
+		for (const report of [direct, labelled]) await withFixture(async ({ adapter, request }) => {
+			const result = await adapter.runTests(request);
+			code(result, 'cancelled');
+			assert.strictEqual(result.status, 'cancelled');
+			assert.strictEqual(result.tests[0].status, 'not_run');
+			assert.deepStrictEqual([result.summary.total, result.summary.notRun, result.summary.skipped], [1, 1, 0]);
+		}, { report });
+	});
 	await test('failure message redacts credentials, home and arbitrary absolute paths', () => withFixture(async ({ adapter, request, project }) => {
 		const privateValue = 'fixture-credential-12345', previous = process.env.UCT_TEST_SECRET; process.env.UCT_TEST_SECRET = privateValue;
 		const report = failXml.replace('CLI_PROOF_EXPECTED_FAILURE', 'Bearer private-value token=hidden-one "password":"hidden-two" ' + privateValue + ' ' + os.homedir() + ' C:\\Other\\User\\private.txt /home/other/private');
@@ -208,15 +283,73 @@ async function main() {
 			for (const value of ['private-value', 'hidden-one', 'hidden-two', privateValue, os.homedir(), project, 'C:\\Other', '/home/other']) assert.ok(!JSON.stringify(result).includes(value), value);
 		} finally { fs.writeFileSync = originalWrite; if (previous === undefined) delete process.env.UCT_TEST_SECRET; else process.env.UCT_TEST_SECRET = previous; }
 	}, { report: failXml, native: capture('edit-fail') }));
-	await test('caller cancellation terminates only the owned CLI child', () => withFixture(async ({ adapter, request, killed }) => {
-		const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), 30);
-		try { const result = await adapter.runTests({ ...request, signal: controller.signal }); code(result, 'cancelled'); assert.strictEqual(result.status, 'cancelled'); assert.strictEqual(killed.length, 1); }
-		finally { clearTimeout(timer); }
-	}, { stall: true }));
-	await test('overall deadline terminates only the owned CLI child', () => withFixture(async ({ adapter, request, killed }) => {
-		const result = await adapter.runTests({ ...request, timeoutMs: 50 }); code(result, 'timed_out'); assert.strictEqual(killed.length, 1);
-	}, { stall: true }));
-	await test('pinned CLI mismatch refuses before Editor inventory or tests', () => withFixture(async ({ adapter, request, calls }) => { code(await adapter.runTests(request), 'version_mismatch'); assert.strictEqual(calls.length, 1); }, { version: '1.0.0-beta.13' }));
+	await test('caller cancellation terminates only the owned CLI child', async () => {
+		const controller = new AbortController();
+		let testPid;
+		await withFixture(async ({ adapter, request, killed }) => {
+			const result = await adapter.runTests({ ...request, signal: controller.signal });
+			code(result, 'cancelled');
+			assert.strictEqual(result.status, 'cancelled');
+			assert.deepStrictEqual(killed, [testPid]);
+		}, { stall: true, onTest: child => { testPid = child.pid; controller.abort(); } });
+	});
+	await test('overall deadline includes preflight and terminates only the owned CLI child', async () => {
+		const timeoutMs = 1000, inventoryMs = 300;
+		let onTest;
+		const started = new Promise(resolve => { onTest = resolve; });
+		mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+		try {
+			await withFixture(async ({ adapter, request, killed }) => {
+				const pending = adapter.runTests({ ...request, timeoutMs });
+				const child = await Promise.race([started, pending.then(() => {
+					throw new Error('The request ended before the test child started.');
+				})]);
+				mock.timers.tick(timeoutMs - inventoryMs - 1);
+				assert.deepStrictEqual(killed, []);
+				mock.timers.tick(1);
+				assert.deepStrictEqual(killed, [child.pid]);
+				mock.timers.runAll();
+				code(await pending, 'timed_out');
+			}, { stall: true, onInventory: () => mock.timers.tick(inventoryMs), onTest });
+		} finally { mock.timers.reset(); }
+	});
+	for (const expected of ['cancelled', 'timed_out']) {
+		await test('report read after child exit preserves ' + expected + ' without partial results', () => withFixture(async ({ adapter, request, calls, killed }) => {
+			const controller = new AbortController();
+			const read = fs.readFileSync;
+			const timeoutMs = 1000;
+			let reportRead = false;
+			mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+			fs.readFileSync = (file, ...args) => {
+				const contents = read(file, ...args);
+				if (typeof file === 'string' && path.basename(file) === 'results.xml') {
+					reportRead = true;
+					if (expected === 'cancelled') controller.abort();
+					else mock.timers.tick(timeoutMs);
+				}
+				return contents;
+			};
+			try {
+				const result = await adapter.runTests({ ...request, timeoutMs, signal: controller.signal });
+				assert.ok(reportRead, 'The CLI must have returned the owned NUnit report');
+				code(result, expected);
+				assert.deepStrictEqual([result.tests, result.selection, result.summary.total], [[], [], 0]);
+				assert.deepStrictEqual(killed, [], 'The already-closed child must not be terminated again');
+				const test = calls.at(-1).args;
+				assert.strictEqual(test[0], 'test');
+				assert.strictEqual(fs.existsSync(path.dirname(test[test.indexOf('--output') + 1])), false);
+			} finally {
+				fs.readFileSync = read;
+				mock.timers.reset();
+			}
+		}));
+	}
+	await test('pinned CLI mismatch preserves specific recovery and refuses before Editor inventory or tests', () => withFixture(async ({ adapter, request, calls }) => {
+		const result = await adapter.runTests(request);
+		code(result, 'version_mismatch');
+		assert.match(result.error.recovery, /Select the pinned CLI binary/);
+		assert.strictEqual(calls.length, 1);
+	}, { version: '1.0.0-beta.13' }));
 	console.log('\n' + passed + ' passed, ' + failed + ' failed, ' + (passed + failed) + ' total');
 	process.exitCode = failed ? 1 : 0;
 }

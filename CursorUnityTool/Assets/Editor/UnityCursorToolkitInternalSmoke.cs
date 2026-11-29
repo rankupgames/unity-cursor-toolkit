@@ -78,8 +78,8 @@ namespace UnityCursorToolkit.InternalSmoke
 			}
 			string Id(SceneIdResult result, bool parent = false)
 			{
-#if UNITY_7000_0_OR_NEWER
-				if (string.IsNullOrEmpty(result.entityId)) throw new InvalidOperationException("Unity 7 did not return an entity ID.");
+#if UNITY_6000_5_OR_NEWER || UNITY_7000_0_OR_NEWER
+				if (string.IsNullOrEmpty(result.entityId)) throw new InvalidOperationException("The Editor did not return an entity ID.");
 				return "\"" + (parent ? "parentEntityId" : "entityId") + "\":\"" + result.entityId + "\"";
 #else
 				if (result.instanceId == 0) throw new InvalidOperationException("Mono did not return an instance ID.");
@@ -108,7 +108,7 @@ namespace UnityCursorToolkit.InternalSmoke
 				Call("ManageGameObjectTool", "{\"action\":\"setTransform\"," + Id(childId) + ",\"position\":[1,2,3]}");
 				if (child.transform.position != new Vector3(1, 2, 3)) throw new InvalidOperationException("Object ID transform failed.");
 				var component = JsonUtility.FromJson<SceneIdResult>(Call("ManageComponentTool", "{\"action\":\"add\"," + Id(childId) + ",\"componentType\":\"UnityEngine.Camera\"}"));
-#if UNITY_7000_0_OR_NEWER
+#if UNITY_6000_5_OR_NEWER || UNITY_7000_0_OR_NEWER
 				if (!component.success || string.IsNullOrEmpty(component.componentEntityId)) throw new InvalidOperationException("Component entity ID missing.");
 #else
 				if (!component.success || component.componentInstanceId == 0) throw new InvalidOperationException("Component instance ID missing.");
@@ -128,7 +128,15 @@ namespace UnityCursorToolkit.InternalSmoke
 		private static void ValidateStaticInventory()
 		{
 			Type tool = Type.GetType("UnityCursorToolkit.MCP.StaticInventoryTool, UnityCursorToolkit.Editor", true);
-			object inventory = tool.GetMethod("Collect", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, null);
+			const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+			var sampleAssembly = typeof(UnityCursorToolkitInternalSmoke).Assembly;
+			string outputPath = Path.GetFullPath(sampleAssembly.Location);
+			MethodInfo matchesOutput = tool.GetMethod("MatchesCompiledOutput", flags);
+			if (!(bool)matchesOutput.Invoke(null, new object[] { sampleAssembly, outputPath })
+				|| (bool)matchesOutput.Invoke(null, new object[] { sampleAssembly, Path.ChangeExtension(outputPath, ".other") }))
+				throw new InvalidOperationException("Static inventory did not require the compiled assembly output path.");
+
+			object inventory = tool.GetMethod("Collect", flags).Invoke(null, null);
 			string output = GetArg("-uctStaticInventoryPath", string.Empty);
 			if (!string.IsNullOrEmpty(output)) File.WriteAllText(output, JsonUtility.ToJson(inventory, true));
 			IList fields = (IList)inventory.GetType().GetField("fields").GetValue(inventory);

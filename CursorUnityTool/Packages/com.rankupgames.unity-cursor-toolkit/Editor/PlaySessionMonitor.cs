@@ -66,6 +66,7 @@ namespace UnityCursorToolkit
 			if (EditorApplication.isCompiling || EditorApplication.isUpdating)
 				return Failure("editor_busy", "Configure session monitoring after compilation and import finish.");
 			if (monitorEnabled && journalStopped) return Failure("journal_limit_reached", "Event recording is stopped at its evidence budget; no files were deleted.");
+			if (enabled && session == null && !string.IsNullOrEmpty(SessionState.GetString(Key + "ActiveSession", string.Empty))) Restore();
 			enabled = monitorEnabled;
 			captureOnError = errorsEnabled;
 			SessionState.SetBool(Key + "Enabled", enabled);
@@ -130,7 +131,7 @@ namespace UnityCursorToolkit
 			if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return Failure("evidence_link_rejected", "Snapshot cannot be a symbolic link.");
 			if (new FileInfo(path).Length > PlaySessionSnapshotBuilder.MaximumSnapshotBytes)
 				return Failure("artifact_limit", "Snapshot exceeds its bounded read limit.");
-			PlaySessionSnapshot snapshot = JsonUtility.FromJson<PlaySessionSnapshot>(PlaySessionStorage.Json(PlaySessionStorage.Read(Root, sessionId, snapshotId)));
+			PlaySessionSnapshot snapshot = PlaySessionStorage.ParseSnapshot(PlaySessionStorage.Read(Root, sessionId, snapshotId));
 			if (snapshot == null || snapshot.version != 1 || snapshot.id != snapshotId || snapshot.sessionId != sessionId || snapshot.objects == null)
 				return Failure("snapshot_invalid", "Snapshot metadata does not match its requested identity.");
 			if (offset > snapshot.objects.Count) return Failure("offset_out_of_range", "Object offset exceeds the captured row count.");
@@ -183,11 +184,13 @@ namespace UnityCursorToolkit
 				if (!File.Exists(path) || new FileInfo(path).Length > MaximumArtifactBytes)
 					throw new IOException("The active session summary is missing or oversized.");
 				session = JsonUtility.FromJson<PlaySessionSummary>(File.ReadAllText(path));
-				if (session == null || session.version != 1 || session.id != id || session.snapshotCount < 0 || session.snapshotCount > MaximumSnapshots)
+				if (session == null || session.version != 1 || session.id != id || session.snapshotCount < 0
+					|| session.snapshotCount > MaximumSnapshots || session.droppedErrors < 0)
 					throw new IOException("The active session summary is invalid.");
-				droppedErrors = session.droppedErrors;
 				lock (sync)
 				{
+					// Early log callbacks can reach the bounded queue before the saved summary is restored.
+					droppedErrors = AddErrorCounts(droppedErrors, session.droppedErrors);
 					var early = new List<PlaySessionError>(errors.Values);
 					errors.Clear();
 					pending.Clear();
@@ -208,12 +211,12 @@ namespace UnityCursorToolkit
 						PlaySessionError prior;
 						if (errors.TryGetValue(key, out prior))
 						{
-							prior.count = long.MaxValue - prior.count < current.count ? long.MaxValue : prior.count + current.count;
+							prior.count = AddErrorCounts(prior.count, current.count);
 							prior.lastUtc = current.lastUtc;
 							prior.lastUtcTicks = current.lastUtcTicks;
 						}
 						else if (errors.Count < MaximumErrorGroups) errors.Add(key, current);
-						else droppedErrors += current.count;
+						else droppedErrors = AddErrorCounts(droppedErrors, current.count);
 					}
 					foreach (PlaySessionError error in errors.Values)
 						if (!error.announced) pending.Enqueue(error);
@@ -239,9 +242,8 @@ namespace UnityCursorToolkit
 				startedUtc = DateTime.UtcNow.ToString("O"), unityVersion = Application.unityVersion,
 				editorProcessId = System.Diagnostics.Process.GetCurrentProcess().Id
 			};
-			droppedErrors = 0;
 			NativeConsoleContext.BeginSession(session.id);
-			lock (sync) { errors.Clear(); pending.Clear(); }
+			lock (sync) { errors.Clear(); pending.Clear(); droppedErrors = 0; }
 			SessionState.SetString(Key + "ActiveSession", session.id);
 			if (!Storage(() =>
 			{
@@ -329,12 +331,12 @@ namespace UnityCursorToolkit
 				PlaySessionError error;
 				if (errors.TryGetValue(key, out error))
 				{
-					if (error.message != boundedMessage || error.stackTrace != boundedStack) { droppedErrors++; return; }
+					if (error.message != boundedMessage || error.stackTrace != boundedStack) { droppedErrors = AddErrorCounts(droppedErrors, 1); return; }
 					if (error.count < long.MaxValue) error.count++;
 					error.lastUtcTicks = nowTicks;
 					return;
 				}
-				if (errors.Count >= MaximumErrorGroups) { droppedErrors++; return; }
+				if (errors.Count >= MaximumErrorGroups) { droppedErrors = AddErrorCounts(droppedErrors, 1); return; }
 				error = new PlaySessionError
 				{
 					key = key.ToString("x16", CultureInfo.InvariantCulture), type = type.ToString(), message = boundedMessage,
@@ -432,8 +434,13 @@ namespace UnityCursorToolkit
 			long count = 0;
 			lock (sync)
 				foreach (PlaySessionError error in errors.Values)
-					count = long.MaxValue - count < error.count ? long.MaxValue : count + error.count;
+					count = AddErrorCounts(count, error.count);
 			return count;
+		}
+
+		private static long AddErrorCounts(long left, long right)
+		{
+			return long.MaxValue - left < right ? long.MaxValue : left + right;
 		}
 
 		private static void CopyProfilerEvidence()

@@ -53,6 +53,10 @@ from the command palette or the Debug group in Quick Actions.
 The command reads the current mode and offers Debug and Release. The Editor attach
 configuration warns when it reads a mode other than Debug. Changing the mode
 recompiles and reloads scripts. Wait for Unity to reconnect before attaching.
+Toolkit verifies that the connected Mono Editor matches the linked project before
+adding missing entries to `.vscode/launch.json` or starting Editor attach. It
+preserves comments, compounds, and configured ports. Fix a malformed file before
+running the attach command again.
 [Unity Code Optimization API](https://docs.unity.com/en-us/engine/6000.3/script-reference/unityeditor/compilation/compilationpipeline/codeoptimization)
 
 Use `toolkit.editor_lifecycle` with `action: "getCodeOptimization"` to read
@@ -305,9 +309,9 @@ for capture timing, attribution limits, budgets and subscription commands.
 
 ### Scene object IDs
 
-Unity 7 and newer return opaque `entityId` strings from scene hierarchy and GameObject create/find calls, and `componentEntityId` from component creation. Pass `entityId` to GameObject/component actions and `parentEntityId` to setParent. Keep these strings unchanged; do not convert them to JavaScript numbers.
+Unity 6.5 and newer return opaque `entityId` strings from scene hierarchy and GameObject create/find calls, and `componentEntityId` from component creation. Pass `entityId` to GameObject or component actions and `parentEntityId` to setParent. Keep these strings unchanged and pass them as strings in JavaScript.
 
-Editors before Unity 7 retain integer `instanceId`, `parentInstanceId`, and `componentInstanceId`. Version guards select the supported Unity API at compile time. A supplied string ID takes precedence; unsupported or malformed IDs fail before mutation. Names remain available when no ID is supplied. An unresolved parent is an error; omit all parent identifiers to detach.
+Older Editors use integer `instanceId`, `parentInstanceId`, and `componentInstanceId`. A supplied string ID takes precedence. Unsupported or malformed IDs fail before mutation. Names remain available when the request supplies no ID. An unresolved parent returns an error. Omit all parent identifiers to detach.
 
 ## Unity tests
 
@@ -321,7 +325,11 @@ Bridge execution currently requires the reviewed Test Framework versions 1.6.0, 
 
 Results include `success`, `backend`, `editorVersion`, `mode`, `runId`, `status`, exact `selection`, per-test `id/fullName/status/durationMs/message/stackTrace`, and `summary` counts and duration. Failures include `error.code/message/recovery`; native CLI failures can also report `nativeCode` and `exitCode`. Test statuses are `passed`, `failed`, `skipped`, `inconclusive`, and `not_run`. Run statuses distinguish discovery, execution, completion, failure, cancellation, timeout, and errors. Private paths and credential-like text are redacted. A CLI run containing an inconclusive test can return `tests_failed` with native `TESTS_FAILED`/exit 8 even when no leaf failed; its inconclusive status and counts remain intact. The bridge can complete that same selection with an inconclusive leaf.
 
-MCP clients can send a standard `_meta.progressToken` on `tools/call` for bridge progress (a strictly increasing heartbeat sequence; test counts are in the message) and `notifications/cancelled` with the original JSON-RPC request ID to cancel their request. Extension progress notifications also expose Cancel. Cancellation targets only the owned CLI process or framework run. A bridge cancellation request is not completion: the provider waits for a terminal response and reports `cancellation_unconfirmed` if it cannot verify shutdown. A deadline can include an additional bounded cancellation grace period. Inspect an interrupted run before retrying.
+MCP clients can send a standard `_meta.progressToken` on `tools/call` for bridge progress (a strictly increasing heartbeat sequence; test counts are in the message) and `notifications/cancelled` with the original JSON-RPC request ID to cancel their request. Extension progress notifications also expose Cancel. Cancellation targets only the owned CLI process or framework run. A bridge cancellation request is not completion: the provider waits for a terminal response and reports `cancellation_unconfirmed` if it cannot verify shutdown. A deadline can include an additional bounded cancellation grace period.
+
+The CLI checks cancellation and the deadline through NUnit report validation. If
+the request ends after the child exits, the result carries the interruption code
+and no partial test results. Inspect an interrupted run before retrying.
 
 Example dry run: `{"mode":"EditMode","backend":"bridge","filter":{"namespace":"Game.Tests"},"dryRun":true}`.
 

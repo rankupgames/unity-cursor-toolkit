@@ -27,8 +27,8 @@ namespace UnityCursorToolkit.MCP
 		/// </summary>
 		internal static UnityEngine.Object IDToObject(int instanceId)
 		{
-#if UNITY_7000_0_OR_NEWER
-			throw new ArgumentException("Unity 7 requires entityId (or parentEntityId) from the current Editor; integer instance IDs are not supported.");
+#if UNITY_6000_5_OR_NEWER || UNITY_7000_0_OR_NEWER
+			throw new ArgumentException("Unity 6.5 and newer require entityId (or parentEntityId) from the current Editor; integer instance IDs are not supported.");
 #elif UNITY_6000_0_OR_NEWER
 			return EditorUtility.EntityIdToObject(instanceId);
 #else
@@ -38,10 +38,25 @@ namespace UnityCursorToolkit.MCP
 #endif
 		}
 
+		internal static UnityEngine.Object IDToObject(string entityId)
+		{
+#if UNITY_6000_5_OR_NEWER || UNITY_7000_0_OR_NEWER
+			if (!ulong.TryParse(entityId, NumberStyles.None, CultureInfo.InvariantCulture, out var rawId))
+				throw new ArgumentException("Invalid entityId. Use the string returned by the current Editor.");
+			return EditorUtility.EntityIdToObject(EntityId.FromULong(rawId));
+#else
+			throw new ArgumentException("This Editor requires instanceId (or parentInstanceId); entityId requires Unity 6.5 or newer.");
+#endif
+		}
+
+#if UNITY_6000_5_OR_NEWER || UNITY_7000_0_OR_NEWER
+		internal static string EntityIdText(EntityId id) => EntityId.ToULong(id).ToString(CultureInfo.InvariantCulture);
+#endif
+
 		internal static string ObjectIdJson(UnityEngine.Object obj, bool component = false)
 		{
-#if UNITY_7000_0_OR_NEWER
-			return "\"" + (component ? "componentEntityId" : "entityId") + "\":\"" + EntityId.ToULong(obj.GetEntityId()).ToString(CultureInfo.InvariantCulture) + "\"";
+#if UNITY_6000_5_OR_NEWER || UNITY_7000_0_OR_NEWER
+			return "\"" + (component ? "componentEntityId" : "entityId") + "\":\"" + EntityIdText(obj.GetEntityId()) + "\"";
 #else
 			return "\"" + (component ? "componentInstanceId" : "instanceId") + "\":" + obj.GetInstanceID();
 #endif
@@ -467,15 +482,7 @@ namespace UnityCursorToolkit.MCP
 		internal static GameObject ResolveGameObject(int instanceId, string name, string entityId = null)
 		{
 			if (entityId != null)
-			{
-#if UNITY_7000_0_OR_NEWER
-				if (!ulong.TryParse(entityId, NumberStyles.None, CultureInfo.InvariantCulture, out var rawId))
-					throw new ArgumentException("Invalid entityId. Use the string returned by the current Editor.");
-				return EditorUtility.EntityIdToObject(EntityId.FromULong(rawId)) as GameObject;
-#else
-				throw new ArgumentException("This Editor requires instanceId (or parentInstanceId); entityId requires Unity 7 or newer.");
-#endif
-			}
+				return EditorUtilityCompat.IDToObject(entityId) as GameObject;
 			if (instanceId != 0 && instanceId != -1)
 			{
 				var obj = EditorUtilityCompat.IDToObject(instanceId);

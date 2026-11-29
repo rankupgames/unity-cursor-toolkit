@@ -544,6 +544,79 @@ async function testRuntimeConsumers() {
 			vscode.window.showInformationMessage = originalInfo;
 		}
 	});
+	await testAsync('Editor attach and launch generation require the linked project connection', async () => {
+		const { DebugModule } = require(path.join(outDir, 'debug/index'));
+		const project = require(path.join(outDir, 'project/projectHandler'));
+		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-debug-project-'));
+		const conn = new ConnectionManager();
+		const module = new DebugModule();
+		const originalProjectPath = project.getLinkedProjectPath;
+		const originalProvider = vscode.debug.registerDebugConfigurationProvider;
+		const originalStart = vscode.debug.startDebugging;
+		const originalError = vscode.window.showErrorMessage;
+		const originalFolder = vscode.workspace.getWorkspaceFolder;
+		const originalMkdir = fs.promises.mkdir;
+		const commands = new Map(), started = [], errors = [];
+		let provider;
+		let linkedProject = tmpDir;
+		const launchPath = path.join(tmpDir, '.vscode', 'launch.json');
+		const editorConfig = { name: 'Attach to Unity Editor', type: 'unityCursorToolkit.debug', request: 'attach' };
+		project.getLinkedProjectPath = () => linkedProject;
+		vscode.debug.registerDebugConfigurationProvider = (_, value) => { provider = value; return { dispose() {} }; };
+		vscode.debug.startDebugging = async (...args) => { started.push(args); return true; };
+		vscode.workspace.getWorkspaceFolder = uri => uri.fsPath === tmpDir ? { uri } : undefined;
+		vscode.window.showErrorMessage = async message => errors.push(message);
+		try {
+			await module.activate({
+				connectionManager: conn,
+				registerCommand: (id, fn) => commands.set(id, fn),
+				registerStatusBarContributor() {},
+				commandSender: { request: async () => ({ result: { success: true, editorVersion: '6000.3.9f1', mode: 'Debug' } }) }
+			});
+			const attach = commands.get('unity-cursor-toolkit.debug.attach');
+			conn.acceptProjectInfo({}, path.join(tmpDir, 'other-project'));
+			const resolved = await provider.resolveDebugConfiguration(undefined, { ...editorConfig });
+			await attach();
+			assert.deepStrictEqual(started, [], 'A foreign Editor connection must not start debugging');
+			assert.strictEqual(resolved, undefined, 'Saved Editor attach must also refuse');
+			assert.ok(errors.some(error => error.includes('linked Unity Editor')));
+			assert.strictEqual(fs.existsSync(launchPath), false, 'A foreign Editor connection must not generate a launch file');
+
+			const mkdirGate = createDeferred();
+			fs.promises.mkdir = async (...args) => { await mkdirGate.promise; return originalMkdir(...args); };
+			conn.disconnect();
+			conn.acceptProjectInfo({ runtime: { isCoreCLR: false, hasDomainReload: true } }, tmpDir);
+			const pending = attach();
+			linkedProject = path.join(tmpDir, 'relinked-project');
+			mkdirGate.resolve();
+			await pending;
+			await new Promise(resolve => setImmediate(resolve));
+			assert.deepStrictEqual(started, [], 'Changing the link during generation must cancel attach');
+			assert.strictEqual(fs.existsSync(launchPath), false, 'Changing the link during generation must prevent the launch file write');
+
+			fs.promises.mkdir = originalMkdir;
+			linkedProject = tmpDir;
+			conn.disconnect();
+			conn.acceptProjectInfo({ runtime: { isCoreCLR: false, hasDomainReload: true } }, tmpDir);
+			await attach();
+			assert.strictEqual(started.length, 1);
+			assert.strictEqual(started[0][1], editorConfig.name);
+			assert.strictEqual((await provider.resolveDebugConfiguration(undefined, { ...editorConfig })).debugPort, 56000);
+			assert.strictEqual(JSON.parse(fs.readFileSync(launchPath, 'utf8')).configurations[0].name, editorConfig.name);
+		} finally {
+			await module.deactivate();
+			conn.dispose();
+			project.getLinkedProjectPath = originalProjectPath;
+			vscode.debug.registerDebugConfigurationProvider = originalProvider;
+			vscode.debug.startDebugging = originalStart;
+			vscode.window.showErrorMessage = originalError;
+			vscode.workspace.getWorkspaceFolder = originalFolder;
+			fs.promises.mkdir = originalMkdir;
+			assert.strictEqual(path.dirname(tmpDir), fs.realpathSync(os.tmpdir()));
+			assert.ok(path.basename(tmpDir).startsWith('uct-debug-project-'));
+			fs.rmSync(tmpDir, { recursive: true, force: true });
+		}
+	});
 	await testAsync('debug capability callback reports launch configuration filesystem failures without unhandled rejections', async () => {
 		const { DebugModule } = require(path.join(outDir, 'debug/index'));
 		const project = require(path.join(outDir, 'project/projectHandler'));
@@ -552,7 +625,7 @@ async function testRuntimeConsumers() {
 		const module = new DebugModule();
 		const oldProjectPath = project.getLinkedProjectPath;
 		const oldMkdir = fs.promises.mkdir;
-		const oldWrite = fs.promises.writeFile;
+		const oldWrite = fs.writeFileSync;
 		const oldError = vscode.window.showErrorMessage;
 		const messages = [];
 		const unhandled = [];
@@ -566,9 +639,9 @@ async function testRuntimeConsumers() {
 				const error = Object.assign(new Error(stage + ' denied'), { code: 'EACCES' });
 				const failureStarted = createDeferred();
 				fs.promises.mkdir = stage === 'mkdir' ? async () => { failureStarted.resolve(); throw error; } : oldMkdir;
-				fs.promises.writeFile = stage === 'writeFile' ? async () => { failureStarted.resolve(); throw error; } : oldWrite;
+				fs.writeFileSync = stage === 'writeFile' ? () => { failureStarted.resolve(); throw error; } : oldWrite;
 				conn.disconnect();
-				conn.acceptProjectInfo({});
+				conn.acceptProjectInfo({}, tmpDir);
 				await failureStarted.promise;
 				await new Promise(resolve => setImmediate(resolve));
 				assert.ok(messages.at(-1)?.includes(error.message), 'The filesystem failure must be reported');
@@ -582,7 +655,7 @@ async function testRuntimeConsumers() {
 			conn.dispose();
 			project.getLinkedProjectPath = oldProjectPath;
 			fs.promises.mkdir = oldMkdir;
-			fs.promises.writeFile = oldWrite;
+			fs.writeFileSync = oldWrite;
 			vscode.window.showErrorMessage = oldError;
 			process.removeListener('unhandledRejection', captureRejection);
 			fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -3485,11 +3558,11 @@ async function testLaunchJsonGenerator() {
 
 	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-test-'));
 
-	await testAsync('creates launch.json from scratch with 2 Unity configs', async () => {
+	await testAsync('concurrent first-use calls create one launch.json with two Unity configs', async () => {
 		const projectPath = path.join(tmpDir, 'p1');
 		fs.mkdirSync(projectPath, { recursive: true });
 
-		await generateLaunchJson(projectPath);
+		await Promise.all(Array.from({ length: 8 }, () => generateLaunchJson(projectPath)));
 
 		const launchPath = path.join(projectPath, '.vscode', 'launch.json');
 		assert.ok(fs.existsSync(launchPath), 'launch.json should be created');
@@ -3546,16 +3619,57 @@ async function testLaunchJsonGenerator() {
 		assert.strictEqual(after, original, 'File should not be modified');
 	});
 
-	await testAsync('handles corrupt launch.json gracefully (overwrites)', async () => {
+	await testAsync('launch.json merge preserves JSONC comments, custom settings, BOM and CRLF', async () => {
 		const projectPath = path.join(tmpDir, 'p4');
 		const vscodePath = path.join(projectPath, '.vscode');
-		fs.mkdirSync(vscodePath, { recursive: true });
-		fs.writeFileSync(path.join(vscodePath, 'launch.json'), '{{{not valid json');
-
+		const launch = path.join(vscodePath, 'launch.json');
+		const original = [
+			'\uFEFF{',
+			'  // Keep workspace settings.',
+			'  "configurations": [',
+			'    { "name": "Attach to Unity Editor", "debugPort": 56031, }, // Keep custom port.',
+			'  ],',
+			'  "compounds": [{ "name": "Workspace", "configurations": ["Attach to Unity Editor"] }],',
+			'}',
+			''
+		].join('\r\n');
+		const createDirectory = fs.promises.mkdir;
+		fs.promises.mkdir = async (...args) => {
+			const result = await createDirectory(...args);
+			if (args[0] === vscodePath) fs.writeFileSync(launch, original, { flag: 'wx' });
+			return result;
+		};
+		try {
+			await generateLaunchJson(projectPath);
+		} finally {
+			fs.promises.mkdir = createDirectory;
+		}
+		const updated = fs.readFileSync(launch, 'utf8');
+		const errors = [];
+		const merged = require('jsonc-parser').parse(updated.slice(1), errors, { allowTrailingComma: true });
+		assert.deepStrictEqual(errors, []);
+		assert.ok(updated.startsWith('\uFEFF{\r\n'));
+		assert.ok(!updated.replace(/\r\n/g, '').includes('\n'));
+		assert.ok(updated.includes('// Keep workspace settings.'));
+		assert.ok(updated.includes('// Keep custom port.'));
+		assert.deepStrictEqual(merged.compounds, [{ name: 'Workspace', configurations: ['Attach to Unity Editor'] }]);
+		assert.strictEqual(merged.version, '0.2.0');
+		assert.deepStrictEqual(merged.configurations.map(config => [config.name, config.debugPort]),
+			[['Attach to Unity Editor', 56031], ['Attach to Unity Player', 56000]]);
 		await generateLaunchJson(projectPath);
+		assert.strictEqual(fs.readFileSync(launch, 'utf8'), updated);
+	});
 
-		const content = JSON.parse(fs.readFileSync(path.join(vscodePath, 'launch.json'), 'utf-8'));
-		assert.strictEqual(content.configurations.length, 2, 'Should create fresh configs');
+	await testAsync('invalid or ambiguous launch.json stays byte-for-byte unchanged', async () => {
+		const projectPath = path.join(tmpDir, 'p5');
+		const vscodePath = path.join(projectPath, '.vscode');
+		fs.mkdirSync(vscodePath, { recursive: true });
+		const launch = path.join(vscodePath, 'launch.json');
+		for (const original of ['{{{not valid json', '{"configurations":false}', '{"configurations":[],"configurations":[]}']) {
+			fs.writeFileSync(launch, original);
+			await assert.rejects(generateLaunchJson(projectPath), /Cannot update .vscode\/launch.json/);
+			assert.strictEqual(fs.readFileSync(launch, 'utf8'), original);
+		}
 	});
 
 	fs.rmSync(tmpDir, { recursive: true, force: true });

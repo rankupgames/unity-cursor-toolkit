@@ -180,7 +180,11 @@ namespace UnityCursorToolkit.MCP
 				return EditorControlHelpers.JsonError(error);
 
 			if (shouldQuit)
-				EditorApplication.delayCall += QuitEditor;
+			{
+				// Hidden Editors can stop updating inspectors while their update loop still runs.
+				EditorApplication.update -= QuitEditor;
+				EditorApplication.update += QuitEditor;
+			}
 
 			return "{\"success\":true,\"savedSceneCount\":" + savedSceneCount
 				+ ",\"savedAssetCount\":" + savedAssetCount
@@ -192,7 +196,7 @@ namespace UnityCursorToolkit.MCP
 		/// </summary>
 		private static void QuitEditor()
 		{
-			EditorApplication.delayCall -= QuitEditor;
+			EditorApplication.update -= QuitEditor;
 			string error;
 			if (TrySaveProject(out _, out _, out error) == false)
 			{

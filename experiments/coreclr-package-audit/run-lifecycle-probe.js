@@ -16,9 +16,10 @@ async function main() {
 	if (!production && !version.startsWith('7000.')) throw new Error('The standalone lifecycle attribute probe requires Unity 7. Use --production-package for Unity 6.');
 	const staticsTransitions = process.argv.includes('--static-transition-proof');
 	const statics = staticsTransitions || process.argv.includes('--static-snapshot-proof');
-	if (statics && (!production || version !== '6000.3.9f1')) throw new Error('--static-snapshot-proof requires the exact sample Editor and --production-package.');
+	if (statics && (!production || !['6000.3.9f1', '6000.6.9f1'].includes(version))) throw new Error('--static-snapshot-proof requires Unity 6000.3.9f1 or 6000.6.9f1 and --production-package.');
 	const consoleBaseline = process.argv.includes('--console-reset-baseline');
 	if (consoleBaseline && !production) throw new Error('--console-reset-baseline requires --production-package.');
+	let omittedModules = [];
 	const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-unity7-lifecycle-'));
 	const eventsPath = path.join(fixture, 'events.jsonl');
 	const logPath = path.join(fixture, 'Editor.log');
@@ -30,7 +31,13 @@ async function main() {
 		fs.writeFileSync(path.join(fixture, 'Packages/manifest.json'), '{"dependencies":{}}');
 		if (statics) {
 			const sampleDependencies = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../CursorUnityTool/Packages/manifest.json'), 'utf8')).dependencies;
-			fs.writeFileSync(path.join(fixture, 'Packages/manifest.json'), JSON.stringify({ dependencies: Object.fromEntries(Object.entries(sampleDependencies).filter(([name]) => name.startsWith('com.unity.modules.'))) }));
+			const builtInPackages = path.join(path.dirname(unityPath), 'Data/Resources/PackageManager/BuiltInPackages');
+			const builtInManifest = name => path.join(builtInPackages, name, 'package.json');
+			const sampleModules = Object.entries(sampleDependencies).filter(([name]) => name.startsWith('com.unity.modules.'));
+			const selectedModules = sampleModules.filter(([name]) => fs.existsSync(builtInManifest(name)) && JSON.parse(fs.readFileSync(builtInManifest(name), 'utf8')).name === name);
+			if (!selectedModules.length) throw new Error('The selected Editor has no built-in package manifests for the sample modules.');
+			omittedModules = sampleModules.map(([name]) => name).filter(name => !selectedModules.some(([selected]) => selected === name));
+			fs.writeFileSync(path.join(fixture, 'Packages/manifest.json'), JSON.stringify({ dependencies: Object.fromEntries(selectedModules) }));
 			const sampleAssets = path.resolve(__dirname, '../../CursorUnityTool/Assets');
 			const excluded = ['Editor', 'Editor.meta', 'Tests', 'Tests.meta'].map(name => path.join(sampleAssets, name));
 			fs.cpSync(sampleAssets, path.join(fixture, 'Assets'), {
@@ -134,10 +141,10 @@ async function main() {
 					&& ownerEvents.some(event => event.callback === 'playMode:EnteredPlayMode' && event.domainReloadDisabled));
 		const report = {
 			observedAt: new Date().toISOString(), consoleResetBaseline: consoleBaseline, fixture: statics ? (staticsTransitions ? 'canonical package and sample Assets copy with owned fast/cap/Mono transition fixtures' : 'canonical package and sample Assets copy with static owner fixtures; no play transitions') : production ? 'canonical package snapshot, only separate Assets handler recompiled' : 'standalone, no toolkit package', pid: child.pid,
-			outcome, completed, readinessClaim: false, events,
+			editorVersion: version, ...(statics ? { omittedSampleModules: omittedModules } : {}), outcome, completed, readinessClaim: false, events,
 			passed: completed && outcome.normalExit && outcome.code === 0,
 			deadlines: { startupSeconds: 180, executionSeconds: 90, normalExitGraceSeconds: 15 },
-			scope: statics ? (staticsTransitions ? 'Owned Unity6000.3.9f1 transition proof; no native CI, other Editor or reset-to-default guarantee.' : 'Exact sample Assets copy plus owner fixtures. Cooperative scan timing; no play-mode diff, native CI or other Editor guarantee.') : 'Single installed Editor observation. Callback order is evidence, not a general lifecycle guarantee. Production frame delivery does not prove viewport pixel validity.'
+			scope: statics ? (staticsTransitions ? `Owned Unity ${version} transition proof; no native CI, other Editor or reset-to-default guarantee.` : `Unity ${version}: exact sample Assets copy plus owner fixtures. Cooperative scan timing; no play-mode diff, native CI or other Editor guarantee.`) : 'Single installed Editor observation. Callback order is evidence, not a general lifecycle guarantee. Production frame delivery does not prove viewport pixel validity.'
 		};
 		const stamp = report.observedAt.replace(/[:.]/g, '-');
 		const prefix = version.startsWith('7000.') ? 'unity7' : 'unity6';

@@ -290,9 +290,97 @@ async function testGameCommandBatchmode() {
 				assert.deepStrictEqual(JSON.parse(fs.readFileSync(payload.batchmode.argsPath, 'utf8')), { value: 42 });
 				fs.rmSync(path.dirname(payload.batchmode.resultPath), { recursive: true, force: true });
 			});
+
+			await testAsync('game_command batchmode requires the declared Editor for automatic selection', async () => {
+				const { buildBatchmodeCommandPlan } = require(path.join(outDir, 'mcp', 'gameCommandBatchmode'));
+				const fsPromises = require('fs/promises');
+				const access = fsPromises.access;
+				const existsSync = fs.existsSync;
+				const genericEditors = new Set(['C:\\Program Files\\Unity\\Editor\\Unity.exe', '/opt/unity/Editor/Unity']);
+				const version = '6000.999.999f1';
+				fs.writeFileSync(path.join(fixture.projectRoot, 'ProjectSettings', 'ProjectVersion.txt'), `m_EditorVersion: ${version}\n`);
+				fs.existsSync = candidate => genericEditors.has(candidate) || existsSync(candidate);
+				fsPromises.access = async candidate => {
+					if (!genericEditors.has(candidate)) await access(candidate);
+				};
+				try {
+					await withEnv({ UNITY_CURSOR_TOOLKIT_UNITY_PATH: null }, async () => {
+						await assert.rejects(async () => {
+							const plan = await buildBatchmodeCommandPlan({ action: 'list' });
+							fs.unlinkSync(plan.argsPath);
+							fs.rmdirSync(path.dirname(plan.argsPath));
+						}, /6000\.999\.999f1.*unityPath/);
+					});
+				} finally {
+					fsPromises.access = access;
+					fs.existsSync = existsSync;
+				}
+			});
 		});
 
 		const { executeBatchmodePlan } = require(path.join(outDir, 'mcp', 'gameCommandBatchmode'));
+		await testAsync('game_command batchmode requires a valid result even when Unity exits zero', async () => {
+			for (const [name, contents, success] of [
+				['missing', '', false],
+				['malformed', '{', false],
+				['invalid', '{"success":"true"}', false],
+				['duplicate success', '{"success":false,"success":true}', false],
+				['explicit failure', '{"success":false}', false],
+				['explicit success', '{"success":true}', true]
+			]) {
+				const resultPath = path.join(fixture.tmpDir, name + '.json');
+				const script = contents ? 'require("fs").writeFileSync(process.argv[1], process.argv[2]);' : '';
+				const result = await executeBatchmodePlan({
+					unityPath: process.execPath, args: ['-e', script, resultPath, contents],
+					resultPath, logPath: path.join(fixture.tmpDir, 'batch.log')
+				}, 5_000);
+				assert.strictEqual(result.exitCode, 0);
+				assert.strictEqual(result.success, success, name);
+				if (!success && name !== 'explicit failure') assert.match(result.error, /without a valid command result/);
+			}
+		});
+
+		await testAsync('game_command batchmode keeps result evidence on disk and caps the inline reply', async () => {
+			const limit = 8 * 1024 * 1024;
+			for (const [size, expected] of [[limit, true], [limit + 1, false]]) {
+				const resultPath = path.join(fixture.tmpDir, `${size}.json`);
+				const script = 'const json = JSON.stringify({success:true}); require("node:fs").writeFileSync(process.argv[1], json.padEnd(Number(process.argv[2])));';
+				const result = await executeBatchmodePlan({
+					unityPath: process.execPath, args: ['-e', script, resultPath, String(size)],
+					resultPath, logPath: path.join(fixture.tmpDir, 'batch.log')
+				}, 5_000);
+				assert.strictEqual(result.exitCode, 0);
+				assert.strictEqual(result.success, expected);
+				assert.strictEqual(fs.statSync(resultPath).size, size);
+				if (!expected) assert.match(result.error, /result.*8 MiB/);
+			}
+		});
+
+		await testAsync('game_command batchmode rejects invalid UTF-8 instead of returning replacement text', async () => {
+			const resultPath = path.join(fixture.tmpDir, 'invalid-utf8.json');
+			const script = 'const prefix = Buffer.from(JSON.stringify({success:true,message:""}).slice(0,-2)); require("node:fs").writeFileSync(process.argv[1], Buffer.concat([prefix,Buffer.from([255,34,125])]));';
+			const result = await executeBatchmodePlan({
+				unityPath: process.execPath, args: ['-e', script, resultPath],
+				resultPath, logPath: path.join(fixture.tmpDir, 'batch.log')
+			}, 5_000);
+			assert.strictEqual(result.exitCode, 0);
+			assert.strictEqual(result.success, false);
+			assert.match(result.error, /without a valid command result/);
+		});
+
+		await testAsync('game_command batchmode returns only the final log bytes from an oversized line', async () => {
+			const logPath = path.join(fixture.tmpDir, 'large-batch.log');
+			const lastError = '\nLatest Editor error\n';
+			fs.writeFileSync(logPath, 'x'.repeat(128 * 1024) + lastError);
+			const result = await executeBatchmodePlan({
+				unityPath: process.execPath, args: ['-e', 'process.exitCode = 1'],
+				resultPath: path.join(fixture.tmpDir, 'none.json'), logPath
+			}, 5_000);
+			assert.strictEqual(result.exitCode, 1);
+			assert.strictEqual(Buffer.byteLength(result.logTail), 64 * 1024);
+			assert.ok(result.logTail.endsWith(lastError));
+		});
+
 		const runOwnedChild = async (timeoutMs, signal) => {
 			const pidPath = path.join(fixture.tmpDir, `child-${Date.now()}.pid`);
 			const script = 'require("fs").writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000);';

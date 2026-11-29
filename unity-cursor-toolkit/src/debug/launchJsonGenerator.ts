@@ -6,8 +6,11 @@
 
 import * as path from 'path';
 import * as fs from 'fs';
+import { randomUUID } from 'crypto';
+import { createScanner, findNodeAtLocation, Node, ParseError, parseTree, SyntaxKind } from 'jsonc-parser';
 
 const DEBUG_TYPE = 'unityCursorToolkit.debug';
+const LAUNCH_VERSION = '0.2.0';
 export const UNITY_EDITOR_ATTACH_NAME = 'Attach to Unity Editor';
 
 const UNITY_EDITOR_CONFIG = {
@@ -29,45 +32,85 @@ const UNITY_PLAYER_CONFIG = {
  * Generates or merges launch.json in the project's .vscode folder.
  * Creates file with Unity configs if missing; merges Unity configs without overwriting existing ones.
  */
-export async function generateLaunchJson(projectPath: string): Promise<void> {
+export async function generateLaunchJson(projectPath: string, isCurrent: () => boolean = () => true): Promise<void> {
+	if (!isCurrent()) return;
 	const vscodeDir = path.join(projectPath, '.vscode');
 	const launchPath = path.join(vscodeDir, 'launch.json');
-
-	let existing: { version: string; configurations: Record<string, unknown>[] } | undefined;
-
-	if (fs.existsSync(launchPath)) {
+	const unityConfigs = [UNITY_EDITOR_CONFIG, UNITY_PLAYER_CONFIG];
+	let original: Buffer;
+	try {
+		original = fs.readFileSync(launchPath);
+	} catch (error: unknown) {
+		if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+		await fs.promises.mkdir(vscodeDir, { recursive: true });
+		if (!isCurrent()) return;
 		try {
-			const raw = fs.readFileSync(launchPath, 'utf-8');
-			const parsed = JSON.parse(raw);
-			if (parsed && typeof parsed === 'object' && Array.isArray(parsed.configurations)) {
-				existing = parsed;
-			}
-		} catch (error: unknown) {
-			console.warn(`[LaunchJsonGenerator] Failed to parse existing launch.json: ${error instanceof Error ? error.message : String(error)}`);
-			existing = undefined;
+			fs.writeFileSync(launchPath, JSON.stringify({ version: LAUNCH_VERSION, configurations: unityConfigs }, null, 2),
+				{ encoding: 'utf8', flag: 'wx' });
+			return;
+		} catch (writeError: unknown) {
+			if ((writeError as NodeJS.ErrnoException).code !== 'EEXIST') throw writeError;
+			// Another caller created the file while we awaited directory creation.
+			original = fs.readFileSync(launchPath);
 		}
 	}
 
-	const unityConfigs = [UNITY_EDITOR_CONFIG, UNITY_PLAYER_CONFIG];
-	const existingNames = new Set(
-		(existing?.configurations ?? []).map((c: { name?: string }) => c.name).filter(Boolean)
-	);
+	const text = original.toString('utf8');
+	const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '';
+	let document = text.slice(bom.length);
+	const errors: ParseError[] = [];
+	const root = parseTree(document, errors, { allowTrailingComma: true });
+	if (!Buffer.from(text, 'utf8').equals(original) || errors.length || root?.type !== 'object') {
+		throw new Error('Cannot update .vscode/launch.json. Fix the invalid JSONC before generating configurations.');
+	}
+	const properties = root.children?.filter(property => property.children?.[0]?.value === 'configurations') ?? [];
+	const configurations = properties[0]?.children?.[1];
+	if (properties.length > 1 || (configurations && configurations.type !== 'array')) {
+		throw new Error('Cannot update .vscode/launch.json. Use a single configurations array.');
+	}
+	const names = new Set(configurations?.children?.map(config => findNodeAtLocation(config, ['name'])?.value));
+	const toAdd = unityConfigs.filter(config => !names.has(config.name));
+	if (!toAdd.length) return;
 
-	const toAdd = unityConfigs.filter((c) => existingNames.has(c.name) === false);
-	if (toAdd.length === 0 && existing != null) {
-		return;
+	const indent = document.match(/^[ \t]+(?=")/m)?.[0] ?? '  ';
+	const entries: string[] = [];
+	if (!findNodeAtLocation(root, ['version'])) entries.push('"version": "' + LAUNCH_VERSION + '"');
+	if (!configurations) entries.push('"configurations": ' + JSON.stringify(toAdd, null, indent));
+	if (entries.length) document = appendEntries(document, root, entries, indent, 1);
+	if (configurations) {
+		document = appendEntries(document, configurations, toAdd.map(config => JSON.stringify(config, null, indent)), indent, 2);
 	}
 
-	let configurations = [...(existing?.configurations ?? [])];
-	for (const c of toAdd) {
-		configurations.push(c);
+	const target = fs.realpathSync(launchPath);
+	const temporary = path.join(path.dirname(target), '.launch-' + randomUUID() + '.tmp');
+	const file = fs.openSync(temporary, 'wx', fs.statSync(target).mode & 0o777);
+	try {
+		try { fs.writeFileSync(file, bom + document, 'utf8'); } finally { fs.closeSync(file); }
+		if (fs.realpathSync(launchPath) !== target || !fs.readFileSync(target).equals(original)) {
+			throw new Error('Cannot update .vscode/launch.json because it changed during generation. Try again.');
+		}
+		if (isCurrent()) fs.renameSync(temporary, target);
+	} finally {
+		fs.rmSync(temporary, { force: true });
 	}
+}
 
-	const launch = {
-		version: existing?.version ?? '0.2.0',
-		configurations
-	};
-
-	await fs.promises.mkdir(vscodeDir, { recursive: true });
-	await fs.promises.writeFile(launchPath, JSON.stringify(launch, null, 2), 'utf-8');
+/** Insert before the original closing delimiter, leaving user text and comments in place. */
+function appendEntries(text: string, container: Node, entries: string[], indent: string, depth: number): string {
+	const closing = container.offset + container.length - 1;
+	const lineStart = text.lastIndexOf('\n', closing - 1) + 1;
+	const ownLine = /^[ \t]*$/.test(text.slice(lineStart, closing));
+	const insertion = ownLine ? lineStart : closing;
+	const eol = text.includes('\r\n') ? '\r\n' : '\n';
+	const itemIndent = indent.repeat(depth);
+	const additions = entries.map(entry => itemIndent + entry.replace(/\n/g, eol + itemIndent)).join(',' + eol);
+	const inserted = ownLine ? additions + eol : eol + additions + eol + indent.repeat(depth - 1);
+	const result = text.slice(0, insertion) + inserted + text.slice(insertion);
+	const children = container.children ?? [];
+	const last = children[children.length - 1];
+	if (!last) return result;
+	const itemEnd = last.offset + last.length;
+	const scanner = createScanner(text, true);
+	scanner.setPosition(itemEnd);
+	return scanner.scan() === SyntaxKind.CommaToken ? result : result.slice(0, itemEnd) + ',' + result.slice(itemEnd);
 }

@@ -8,11 +8,13 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Reflection;
 using System.Text;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityCursorToolkit.MCP;
 using Object = UnityEngine.Object;
 
 namespace UnityCursorToolkit
@@ -101,6 +103,7 @@ namespace UnityCursorToolkit
 	{
 		public string propertyPath;
 		public int instanceId;
+		public string entityId;
 		// "unassigned" is not proof of a defect. "missing" retains Unity's broken nonzero reference ID.
 		public string state;
 	}
@@ -110,6 +113,7 @@ namespace UnityCursorToolkit
 	{
 		public int slot;
 		public int instanceId;
+		public string entityId;
 		public string type;
 		public string scriptPath;
 		public bool missingScript;
@@ -126,6 +130,9 @@ namespace UnityCursorToolkit
 		public int instanceId;
 		public int parentInstanceId;
 		public int sceneHandle;
+		public string entityId;
+		public string parentEntityId;
+		public string sceneHandleId;
 		public int childCount;
 		public int siblingIndex;
 		public string name;
@@ -150,6 +157,7 @@ namespace UnityCursorToolkit
 	{
 		public int index;
 		public int instanceId;
+		public string entityId;
 		public string stackCompatibility;
 	}
 
@@ -180,6 +188,8 @@ namespace UnityCursorToolkit
 		public string contextEvidence = "unresolved";
 		public int contextInstanceId;
 		public int contextObjectInstanceId;
+		public string contextEntityId;
+		public string contextObjectEntityId;
 		public bool contextPrioritized;
 		public bool consoleRangeKnown;
 		public string consoleScope;
@@ -196,6 +206,8 @@ namespace UnityCursorToolkit
 		public List<PlaySessionConsoleMatch> consoleMatches = new List<PlaySessionConsoleMatch>();
 		public List<int> candidateObjectIds = new List<int>();
 		public List<int> candidateComponentIds = new List<int>();
+		public List<string> candidateObjectEntityIds = new List<string>();
+		public List<string> candidateComponentEntityIds = new List<string>();
 		public bool candidatesTruncated;
 		public List<PlaySessionObject> objects = new List<PlaySessionObject>();
 	}
@@ -255,13 +267,13 @@ namespace UnityCursorToolkit
 			for (int i = roots.Count - 1; i >= 0; i--) stack.Push(roots[i].transform);
 			int encodedBytes = 32768; // Reserve room for header/error/correlation metadata.
 			bool room = true;
-			var captured = new HashSet<int>();
+			var captured = new HashSet<GameObject>();
 			for (int i = 0; i < priority.Count && room; i++)
 			{
 				Transform owner = priority[i];
 				if (!owner) continue;
 				room = AppendObject(owner.gameObject, snapshot, ref encodedBytes);
-				if (room) captured.Add(owner.gameObject.GetInstanceID());
+				if (room) captured.Add(owner.gameObject);
 			}
 			while (room && stack.Count > 0)
 			{
@@ -269,7 +281,7 @@ namespace UnityCursorToolkit
 				if (!transform) continue;
 				// Prioritized owners retain their normal hierarchy traversal, without duplicate rows.
 				for (int i = transform.childCount - 1; i >= 0; i--) stack.Push(transform.GetChild(i));
-				if (!captured.Add(transform.gameObject.GetInstanceID())) continue;
+				if (!captured.Add(transform.gameObject)) continue;
 				room = AppendObject(transform.gameObject, snapshot, ref encodedBytes);
 			}
 			ResolveCandidates(snapshot, errorTypes);
@@ -293,9 +305,13 @@ namespace UnityCursorToolkit
 		{
 			var result = new List<Transform>();
 			var ranks = new List<int>();
-			if (snapshot.contextInstanceId != 0)
+#if UNITY_6000_5_OR_NEWER || UNITY_7000_0_OR_NEWER
+			Object context = string.IsNullOrEmpty(snapshot.contextEntityId) ? null : EditorUtilityCompat.IDToObject(snapshot.contextEntityId);
+#else
+			Object context = snapshot.contextInstanceId == 0 ? null : EditorUtilityCompat.IDToObject(snapshot.contextInstanceId);
+#endif
+			if (context)
 			{
-				Object context = EditorUtility.InstanceIDToObject(snapshot.contextInstanceId);
 				Component component = context as Component;
 				GameObject owner = component ? component.gameObject : context as GameObject;
 				if (owner && roots.Contains(owner.transform.root.gameObject))
@@ -339,8 +355,15 @@ namespace UnityCursorToolkit
 			Transform transform = gameObject.transform;
 			var item = new PlaySessionObject
 			{
+#if UNITY_6000_5_OR_NEWER || UNITY_7000_0_OR_NEWER
+				entityId = EditorUtilityCompat.EntityIdText(gameObject.GetEntityId()),
+				parentEntityId = transform.parent ? EditorUtilityCompat.EntityIdText(transform.parent.gameObject.GetEntityId()) : null,
+				sceneHandleId = gameObject.scene.handle.GetRawData().ToString(CultureInfo.InvariantCulture),
+#else
 				instanceId = gameObject.GetInstanceID(), parentInstanceId = transform.parent ? transform.parent.gameObject.GetInstanceID() : 0,
-				siblingIndex = transform.GetSiblingIndex(), childCount = transform.childCount, sceneHandle = gameObject.scene.handle,
+				sceneHandle = gameObject.scene.handle,
+#endif
+				siblingIndex = transform.GetSiblingIndex(), childCount = transform.childCount,
 				name = gameObject.name, sceneName = gameObject.scene.name, scenePath = gameObject.scene.path,
 				layer = gameObject.layer, layerName = LayerMask.LayerToName(gameObject.layer), tag = gameObject.tag,
 				activeSelf = gameObject.activeSelf, activeInHierarchy = gameObject.activeInHierarchy,
@@ -362,7 +385,11 @@ namespace UnityCursorToolkit
 				snapshot.capturedComponents++;
 				if (!component) continue;
 				Type type = component.GetType();
+#if UNITY_6000_5_OR_NEWER || UNITY_7000_0_OR_NEWER
+				row.entityId = EditorUtilityCompat.EntityIdText(component.GetEntityId());
+#else
 				row.instanceId = component.GetInstanceID();
+#endif
 				row.type = type.FullName;
 				Behaviour behaviour = component as Behaviour;
 				Collider collider = component as Collider;
@@ -408,12 +435,17 @@ namespace UnityCursorToolkit
 						Truncate(snapshot, "reference_limit");
 						break;
 					}
-					int instanceId = property.objectReferenceInstanceIDValue;
-					row.references.Add(new PlaySessionReference
-					{
-						propertyPath = Limit(property.propertyPath, 512), instanceId = instanceId,
-						state = property.objectReferenceValue ? "assigned" : instanceId == 0 ? "unassigned" : "missing"
-					});
+					var reference = new PlaySessionReference { propertyPath = Limit(property.propertyPath, 512) };
+#if UNITY_6000_5_OR_NEWER || UNITY_7000_0_OR_NEWER
+					EntityId id = property.objectReferenceEntityIdValue;
+					bool hasId = id != EntityId.None;
+					if (hasId) reference.entityId = EditorUtilityCompat.EntityIdText(id);
+#else
+					reference.instanceId = property.objectReferenceInstanceIDValue;
+					bool hasId = reference.instanceId != 0;
+#endif
+					reference.state = property.objectReferenceValue ? "assigned" : hasId ? "missing" : "unassigned";
+					row.references.Add(reference);
 					snapshot.capturedReferences++;
 				}
 			}
@@ -513,7 +545,7 @@ namespace UnityCursorToolkit
 			values.Insert(position, value); ranks.Insert(position, rank);
 		}
 
-		private struct Candidate { public int componentId; public int objectId; }
+		private struct Candidate { public PlaySessionComponent component; public PlaySessionObject owner; }
 
 		private static void Correlate(PlaySessionSnapshot snapshot) { ResolveCandidates(snapshot, ErrorTypes(snapshot.error)); }
 
@@ -525,28 +557,50 @@ namespace UnityCursorToolkit
 			for (int i = 0; i < snapshot.objects.Count; i++)
 			{
 				PlaySessionObject item = snapshot.objects[i];
-				if (snapshot.contextInstanceId != 0 && item.instanceId == snapshot.contextInstanceId) snapshot.contextObjectInstanceId = item.instanceId;
+				bool objectContext = MatchesContext(snapshot, item.instanceId, item.entityId);
+				if (objectContext) SetContextOwner(snapshot, item);
 				for (int j = 0; j < item.components.Count; j++)
 				{
 					PlaySessionComponent component = item.components[j];
-					if (snapshot.contextInstanceId != 0 && component.instanceId == snapshot.contextInstanceId) snapshot.contextObjectInstanceId = item.instanceId;
+					bool componentContext = MatchesContext(snapshot, component.instanceId, component.entityId);
+					if (componentContext) SetContextOwner(snapshot, item);
 					if (component.missingScript) continue;
 					int rank = TypeRank(component.type, null, names);
 					if (rank == int.MaxValue) continue;
-					if (snapshot.contextInstanceId != 0 && (component.instanceId == snapshot.contextInstanceId || item.instanceId == snapshot.contextInstanceId)) rank = int.MinValue;
-					AddRanked(candidates, ranks, new Candidate { componentId = component.instanceId, objectId = item.instanceId }, rank, snapshot);
+					if (componentContext || objectContext) rank = int.MinValue;
+					AddRanked(candidates, ranks, new Candidate { component = component, owner = item }, rank, snapshot);
 				}
 			}
 			for (int i = 0; i < candidates.Count; i++)
 			{
-				snapshot.candidateComponentIds.Add(candidates[i].componentId);
-				if (!snapshot.candidateObjectIds.Contains(candidates[i].objectId)) snapshot.candidateObjectIds.Add(candidates[i].objectId);
+				var candidate = candidates[i];
+				if (string.IsNullOrEmpty(candidate.component.entityId))
+				{
+					snapshot.candidateComponentIds.Add(candidate.component.instanceId);
+					if (!snapshot.candidateObjectIds.Contains(candidate.owner.instanceId)) snapshot.candidateObjectIds.Add(candidate.owner.instanceId);
+				}
+				else
+				{
+					snapshot.candidateComponentEntityIds.Add(candidate.component.entityId);
+					if (!snapshot.candidateObjectEntityIds.Contains(candidate.owner.entityId)) snapshot.candidateObjectEntityIds.Add(candidate.owner.entityId);
+				}
 			}
-			if (snapshot.contextInstanceId != 0 && snapshot.contextObjectInstanceId == 0)
+			bool hasContext = snapshot.contextInstanceId != 0 || !string.IsNullOrEmpty(snapshot.contextEntityId);
+			if (hasContext && snapshot.contextObjectInstanceId == 0 && string.IsNullOrEmpty(snapshot.contextObjectEntityId))
 				snapshot.contextEvidence = "unity_log_context_not_captured";
 			// Candidate component types identify possible instances, not the throwing object.
-			if (snapshot.contextInstanceId == 0 && snapshot.candidateComponentIds.Count > 0 && snapshot.consoleMatches.Count == 0)
+			if (!hasContext && candidates.Count > 0 && snapshot.consoleMatches.Count == 0)
 				snapshot.contextEvidence = "stack_type_candidates_only";
+		}
+
+		private static bool MatchesContext(PlaySessionSnapshot snapshot, int instanceId, string entityId) =>
+			!string.IsNullOrEmpty(snapshot.contextEntityId) ? snapshot.contextEntityId == entityId
+				: snapshot.contextInstanceId != 0 && snapshot.contextInstanceId == instanceId;
+
+		private static void SetContextOwner(PlaySessionSnapshot snapshot, PlaySessionObject owner)
+		{
+			snapshot.contextObjectInstanceId = owner.instanceId;
+			snapshot.contextObjectEntityId = owner.entityId;
 		}
 
 		private static void Truncate(PlaySessionSnapshot snapshot, string reason)
@@ -626,7 +680,12 @@ namespace UnityCursorToolkit
 			MethodInfo end = entries.GetMethod("EndGettingEntries", flags, null, Type.EmptyTypes, null);
 			MethodInfo get = entries.GetMethod("GetEntryInternal", flags, null, new[] { typeof(int), entry }, null);
 			FieldInfo message = entry.GetField("message", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-			FieldInfo context = entry.GetField("instanceID", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+#if UNITY_6000_5_OR_NEWER || UNITY_7000_0_OR_NEWER
+			const string contextField = "entityId";
+#else
+			const string contextField = "instanceID";
+#endif
+			FieldInfo context = entry.GetField(contextField, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 			if (count == null || start == null || end == null || get == null || message == null || context == null) return 0;
 			try
 			{
@@ -649,7 +708,13 @@ namespace UnityCursorToolkit
 						object fetched = get.Invoke(null, new[] { (object)index, row });
 						if (fetched is bool && !(bool)fetched) continue;
 						object id = context.GetValue(row);
-						rows.Add(new ConsoleRow { index = index, instanceId = id is int ? (int)id : 0, text = message.GetValue(row) as string });
+						var item = new ConsoleRow { index = index, text = message.GetValue(row) as string };
+#if UNITY_6000_5_OR_NEWER || UNITY_7000_0_OR_NEWER
+						if (id is EntityId entityId && entityId != EntityId.None) item.entityId = EditorUtilityCompat.EntityIdText(entityId);
+#else
+						if (id is int instanceId) item.instanceId = instanceId;
+#endif
+						rows.Add(item);
 					}
 				}
 				finally { end.Invoke(null, null); }
@@ -668,6 +733,7 @@ namespace UnityCursorToolkit
 		{
 			public int index;
 			public int instanceId;
+			public string entityId;
 			public string text;
 		}
 
@@ -675,6 +741,7 @@ namespace UnityCursorToolkit
 		{
 			snapshot.contextEvidence = "unresolved";
 			snapshot.contextInstanceId = 0;
+			snapshot.contextEntityId = null;
 			snapshot.contextPrioritized = false;
 			string expected = Normalize(error.message);
 			string expectedStack = Normalize(error.stackTrace).Trim();
@@ -689,12 +756,12 @@ namespace UnityCursorToolkit
 					nativeStack == expectedStack || nativeStack.StartsWith(expectedStack + "\n", StringComparison.Ordinal) ? "matched" : "different";
 				snapshot.consoleMessageMatchCount++;
 				if (snapshot.consoleMatches.Count == 16) { snapshot.consoleMatches.RemoveAt(0); snapshot.consoleMatchesTruncated = true; }
-				snapshot.consoleMatches.Add(new PlaySessionConsoleMatch { index = row.index, instanceId = row.instanceId, stackCompatibility = compatible });
+				snapshot.consoleMatches.Add(new PlaySessionConsoleMatch { index = row.index, instanceId = row.instanceId, entityId = row.entityId, stackCompatibility = compatible });
 			}
 			if (snapshot.consoleMatches.Count == 0) return;
 			PlaySessionConsoleMatch latest = snapshot.consoleMatches[snapshot.consoleMatches.Count - 1];
 			snapshot.matchedConsoleIndex = latest.index;
-			if (latest.instanceId == 0) snapshot.contextEvidence = "native_latest_match_contextless";
+			if (latest.instanceId == 0 && string.IsNullOrEmpty(latest.entityId)) snapshot.contextEvidence = "native_latest_match_contextless";
 			else if (latest.stackCompatibility != "matched") snapshot.contextEvidence = "native_latest_match_stack_unproven";
 			else snapshot.contextEvidence = snapshot.consoleMessageMatchCount == 1 ? "native_console_candidate_only" : "native_occurrence_ambiguous";
 		}
