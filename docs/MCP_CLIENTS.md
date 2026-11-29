@@ -309,9 +309,9 @@ for capture timing, attribution limits, budgets and subscription commands.
 
 ### Scene object IDs
 
-Unity 7 and newer return opaque `entityId` strings from scene hierarchy and GameObject create/find calls, and `componentEntityId` from component creation. Pass `entityId` to GameObject/component actions and `parentEntityId` to setParent. Keep these strings unchanged; do not convert them to JavaScript numbers.
+Unity 6.5 and newer return opaque `entityId` strings from scene hierarchy and GameObject create/find calls, and `componentEntityId` from component creation. Pass `entityId` to GameObject or component actions and `parentEntityId` to setParent. Keep these strings unchanged and pass them as strings in JavaScript.
 
-Editors before Unity 7 retain integer `instanceId`, `parentInstanceId`, and `componentInstanceId`. Version guards select the supported Unity API at compile time. A supplied string ID takes precedence; unsupported or malformed IDs fail before mutation. Names remain available when no ID is supplied. An unresolved parent is an error; omit all parent identifiers to detach.
+Older Editors use integer `instanceId`, `parentInstanceId`, and `componentInstanceId`. A supplied string ID takes precedence. Unsupported or malformed IDs fail before mutation. Names remain available when the request supplies no ID. An unresolved parent returns an error. Omit all parent identifiers to detach.
 
 ## Unity tests
 

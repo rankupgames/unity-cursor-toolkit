@@ -114,10 +114,10 @@ each match is incompatible.
 For `scan` or `report`, pass `includeStatics: true` to add
 `staticsInventory` from the connected matching Unity project. This option
 fails with `INVENTORY_UNAVAILABLE` if the bridge is unavailable or belongs to
-another project. It inspects loaded assemblies whose compilation sources are
-all under `Assets`; Unity, UPM package, mixed-source, and precompiled assemblies
-are excluded. Each field records assembly, type, field name, field type, and
-`hasCleanupAttribute`. The flag recognizes Unity's
+another project. It inspects assemblies loaded from Unity's compilation output
+paths when all their source files are under `Assets`. Unity, UPM package,
+mixed-source, and precompiled assemblies are excluded. Each field records
+assembly, type, field name, field type, and `hasCleanupAttribute`. The flag recognizes Unity's
 `Unity.Scripting.LifecycleManagement.AutoStaticsCleanupAttribute` and
 `AutoStaticsCleanupOnCodeReloadAttribute` on fields or their declaring types,
 with `NoAutoStaticsCleanupAttribute` field exclusions. It does not prove that
@@ -241,9 +241,9 @@ from a type name. See `docs/PLAY_SESSIONS.md`.
 
 ### Scene object IDs
 
-The current Unity 7 readiness source returns opaque `entityId` strings from scene hierarchy and GameObject create/find calls, and `componentEntityId` from component creation. Pass `entityId` to GameObject/component actions and `parentEntityId` to setParent. Keep these strings unchanged; do not convert them to JavaScript numbers.
+Unity 6.5 and newer return opaque `entityId` strings from scene hierarchy and GameObject create/find calls, and `componentEntityId` from component creation. Pass `entityId` to GameObject or component actions and `parentEntityId` to setParent. Keep these strings unchanged and pass them as strings in JavaScript.
 
-Editors before Unity 7 retain integer `instanceId`, `parentInstanceId`, and `componentInstanceId`. Version guards select the supported Unity API at compile time. A supplied string ID takes precedence; unsupported or malformed IDs fail before mutation. Names remain available when no ID is supplied. An unresolved parent is an error; omit all parent identifiers to detach.
+Older Editors use integer `instanceId`, `parentInstanceId`, and `componentInstanceId`. A supplied string ID takes precedence. Unsupported or malformed IDs fail before mutation. Names remain available when the request supplies no ID. An unresolved parent returns an error. Omit all parent identifiers to detach.
 
 ## Test execution
 
