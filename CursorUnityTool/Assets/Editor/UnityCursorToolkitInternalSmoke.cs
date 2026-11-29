@@ -128,7 +128,15 @@ namespace UnityCursorToolkit.InternalSmoke
 		private static void ValidateStaticInventory()
 		{
 			Type tool = Type.GetType("UnityCursorToolkit.MCP.StaticInventoryTool, UnityCursorToolkit.Editor", true);
-			object inventory = tool.GetMethod("Collect", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, null);
+			const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+			var sampleAssembly = typeof(UnityCursorToolkitInternalSmoke).Assembly;
+			string outputPath = Path.GetFullPath(sampleAssembly.Location);
+			MethodInfo matchesOutput = tool.GetMethod("MatchesCompiledOutput", flags);
+			if (!(bool)matchesOutput.Invoke(null, new object[] { sampleAssembly, outputPath })
+				|| (bool)matchesOutput.Invoke(null, new object[] { sampleAssembly, Path.ChangeExtension(outputPath, ".other") }))
+				throw new InvalidOperationException("Static inventory did not require the compiled assembly output path.");
+
+			object inventory = tool.GetMethod("Collect", flags).Invoke(null, null);
 			string output = GetArg("-uctStaticInventoryPath", string.Empty);
 			if (!string.IsNullOrEmpty(output)) File.WriteAllText(output, JsonUtility.ToJson(inventory, true));
 			IList fields = (IList)inventory.GetType().GetField("fields").GetValue(inventory);
