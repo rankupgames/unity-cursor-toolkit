@@ -5,17 +5,24 @@ using System.IO;
 using System.Runtime.CompilerServices;
 using UnityCursorToolkit.AgentCommands;
 using UnityCursorToolkit.HotReload;
+using UnityEditor;
 using UnityEngine;
 
 namespace UCT.Consumer
 {
+#if !UNITY_7000_0_OR_NEWER
+	[InitializeOnLoad]
+#endif
 	public static partial class Owner
 	{
 		private const string Version = "v1";
+#if UNITY_7000_0_OR_NEWER
 		public const string Command = "proof.consumer.version";
-		private static bool bound;
-
 		[Unity.Scripting.LifecycleManagement.OnCodeInitializing]
+#else
+		public const string Command = "editor.proof.consumer.version";
+		static Owner() { Bind(); }
+#endif
 		private static void Bind()
 		{
 			string root = Environment.GetEnvironmentVariable("UCT_CONSUMER_PROOF");
@@ -24,23 +31,37 @@ namespace UCT.Consumer
 			AgentCommandRegistry.Register(Command, "Version " + Version, RunVersion);
 			ILPatcher.OnPatchCompleted -= Patched;
 			ILPatcher.OnPatchCompleted += Patched;
+#if !UNITY_7000_0_OR_NEWER
+			AssemblyReloadEvents.beforeAssemblyReload += Unbind;
+			EditorApplication.quitting += Unbind;
+#endif
 			Record("initializing", false);
 		}
 
+		private static bool bound;
+#if UNITY_7000_0_OR_NEWER
 		[Unity.Scripting.LifecycleManagement.OnCodeUnloading]
+#endif
 		private static void Unbind()
 		{
 			if (!bound) return;
 			bound = false;
 			bool removed = AgentCommandRegistry.Unregister(Command);
 			ILPatcher.OnPatchCompleted -= Patched;
+#if !UNITY_7000_0_OR_NEWER
+			AssemblyReloadEvents.beforeAssemblyReload -= Unbind;
+			EditorApplication.quitting -= Unbind;
+#endif
 			Record("unloading", removed);
 		}
 
 		private static IEnumerator RunVersion(AgentCommandContext context)
 		{
+#if UNITY_7000_0_OR_NEWER
 			yield return null;
+#endif
 			context.Succeed(Version, "{\"version\":\"" + Version + "\"}");
+			yield break;
 		}
 		private static void Patched(PatchResult result) { Record("patch", false); }
 		private static void Record(string phase, bool removed)

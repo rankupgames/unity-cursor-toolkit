@@ -8,18 +8,22 @@ const { spawn, spawnSync } = require('node:child_process');
 const repo = path.resolve(__dirname, '../..');
 const option = name => { const i = process.argv.indexOf(name); return i < 0 ? '' : process.argv[i + 1] || ''; };
 const editor = option('--editor'), version = option('--editor-version'), revision = option('--editor-revision');
-if (!editor || version !== '7000.0.0a7' || revision !== '581996e1a8f7' || !fs.existsSync(editor)) throw Error('Supply the reviewed exact Editor, version and revision.');
+const editorBuild = version + '_' + revision;
+if (!editor || !['6000.3.9f1_7a9955a4f2fa', '7000.0.0a7_581996e1a8f7'].includes(editorBuild) || !fs.existsSync(editor)) throw Error('Supply the reviewed exact Editor, version and revision.');
 const metadata = spawnSync('powershell.exe', ['-NoProfile', '-Command', '(Get-Item -LiteralPath $env:UCT_PROOF_EDITOR).VersionInfo.ProductVersion'], { timeout: 10000, windowsHide: true, encoding: 'utf8', env: { ...process.env, UCT_PROOF_EDITOR: editor } });
-if (metadata.status !== 0 || metadata.stdout.trim() !== version + '_' + revision) throw Error('Exact executable metadata mismatch.');
+if (metadata.status !== 0 || metadata.stdout.trim() !== editorBuild) throw Error('Exact executable metadata mismatch.');
 const source = path.join(repo, 'Packages/com.rankupgames.unity-cursor-toolkit');
 const runnerRelative = 'Runtime/AgentCommands/AgentCommandRunner.cs';
 const fixedRunner = fs.readFileSync(path.join(source, runnerRelative), 'utf8');
-if (!fixedRunner.includes('public AgentCommandHandler Handler { get; private set; }') || !fixedRunner.includes('Handler = null;')) throw Error('Expected canonical fix is absent.');
+const handlerRelease = /^[ \t]*handler = null;\r?\n/gm;
+if (fixedRunner.match(handlerRelease)?.length !== 1) throw Error('Expected one terminal handler release in the canonical runner.');
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const exists = file => fs.existsSync(file);
 const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const roots = [];
+const redactFixturePath = (value, root) => [root, root.replaceAll('\\', '/'), root.replaceAll('\\', '\\\\')]
+  .reduce((text, prefix) => text.replaceAll(prefix, '<disposable-project>'), value);
 function ownedProcesses(root) {
   const result = spawnSync('powershell.exe', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | Where-Object { $_.Name -match "^Unity" -and $_.CommandLine -and $_.CommandLine.Contains($env:UCT_PROOF_ROOT) } | Select-Object -ExpandProperty ProcessId | ConvertTo-Json -Compress'], { timeout: 10000, windowsHide: true, encoding: 'utf8', env: { ...process.env, UCT_PROOF_ROOT: root } });
   if (result.status !== 0) throw Error('Owned process query failed.');
@@ -31,7 +35,7 @@ function createFixture(variant) {
   roots.push(root);
   for (const relative of ['Assets/Consumer', 'Assets/Coordinator', 'Packages', 'ProjectSettings', 'proof']) fs.mkdirSync(path.join(root, relative), { recursive: true });
   fs.cpSync(source, path.join(root, 'Packages/com.rankupgames.unity-cursor-toolkit'), { recursive: true });
-  if (variant === 'baseline') fs.writeFileSync(path.join(root, 'Packages/com.rankupgames.unity-cursor-toolkit', runnerRelative), fixedRunner.replace('public AgentCommandHandler Handler { get; private set; }', 'public AgentCommandHandler Handler { get; }').replace(/\r?\n[ \t]*Handler = null;/, ''));
+  if (variant === 'baseline') fs.writeFileSync(path.join(root, 'Packages/com.rankupgames.unity-cursor-toolkit', runnerRelative), fixedRunner.replace(handlerRelease, ''));
   const dependencies = { 'com.rankupgames.unity-cursor-toolkit': 'file:com.rankupgames.unity-cursor-toolkit' };
   const builtins = path.join(path.dirname(editor), 'Data/Resources/PackageManager/BuiltInPackages');
   for (const name of fs.readdirSync(builtins).filter(name => name.startsWith('com.unity.modules.') && fs.existsSync(path.join(builtins, name, 'package.json')))) dependencies[name] = JSON.parse(fs.readFileSync(path.join(builtins, name, 'package.json'), 'utf8')).version;
@@ -89,14 +93,19 @@ async function run(variant) {
   const mainEvents = events.filter(event => event.pid === child.pid || event.phase === 'patch_request');
   const foreignEventCount = events.filter(event => event.pid && event.pid !== child.pid).length;
   const result = { runnerFailure, foreignEventCount, variant, exitCode, spawnError, forcedCleanup, normalExitConfirmed, remainingOwnedPids: processes, observation, events: mainEvents };
-  if (!normalExitConfirmed || !observation || observation.failure || runnerFailure) { console.log(JSON.stringify({ phase: 'failed', variant, exitCode, normalExitConfirmed, failure: observation && observation.failure, fixture: root })); return result; }
+  if (!normalExitConfirmed || !observation || observation.failure || runnerFailure) { console.log(JSON.stringify({ phase: 'failed', variant, exitCode, normalExitConfirmed, failure: observation?.failure && redactFixturePath(observation.failure, root), fixture: root })); return result; }
   if (variant === 'baseline') result.expectedOldFailure = observation.cases.length === 3 && observation.cases.every(item => !item.collected) && !observation.terminalHandlersCollected;
   else {
     const reloads = observation.reloads || [];
     result.ownerHooksPassed = ['v1', 'v2', 'v3'].every(v => mainEvents.filter(e => e.phase === 'patch' && e.version === v).length === 1)
-      && ['v1', 'v2'].every(v => mainEvents.some(e => e.phase === 'unloading' && e.version === v && e.removed))
+      && ['v1', 'v2'].every(v => mainEvents.filter(e => e.phase === 'unloading' && e.version === v && e.removed).length === 1)
       && reloads.length === 2 && reloads.every(r => r.before.consumerMvid !== r.after.consumerMvid);
     result.selectiveRetentionObserved = reloads.length === 2 && reloads.every(r => r.retained);
+    if (version.startsWith('6000.')) {
+      const { beforePlay, afterPlay, afterPlayExit } = observation;
+      result.playRegistrationsRetained = [afterPlay, afterPlayExit].every(identity => identity?.generation === beforePlay.generation && identity.registry === beforePlay.registry);
+      result.ownerHooksPassed &&= result.playRegistrationsRetained;
+    }
   }
   console.log(JSON.stringify({ phase: 'finished', variant, normalExitConfirmed, expectedOldFailure: result.expectedOldFailure, terminalHandlersCollected: observation.terminalHandlersCollected, ownerHooksPassed: result.ownerHooksPassed, selectiveRetentionObserved: result.selectiveRetentionObserved }));
   return result;
@@ -105,15 +114,11 @@ async function run(variant) {
   const baseline = await run('baseline');
   const fixed = baseline.normalExitConfirmed ? await run('fixed') : null;
   const passed = !!(baseline.expectedOldFailure && fixed && fixed.normalExitConfirmed && fixed.observation.passed && fixed.ownerHooksPassed);
-  const evidence = { checkedAt: new Date().toISOString(), editorVersion: version, editorRevision: revision, platform: process.platform, passed, source: { runner: hash(fixedRunner), consumer: hash(fs.readFileSync(path.join(__dirname, 'Consumer.cs'))), coordinator: hash(fs.readFileSync(path.join(__dirname, 'Coordinator.cs'))) }, baseline, fixed };
+  const evidence = { checkedAt: new Date().toISOString(), editorVersion: version, editorRevision: revision, platform: process.platform, passed, source: { runner: hash(fixedRunner), consumer: hash(fs.readFileSync(path.join(__dirname, 'Consumer.cs'))), coordinator: hash(fs.readFileSync(path.join(__dirname, 'Coordinator.cs'))), proofScript: hash(fs.readFileSync(__filename)) }, baseline, fixed };
   const directory = path.join(__dirname, 'evidence', evidence.checkedAt.replace(/[:.]/g, '-'));
-  fs.mkdirSync(directory, { recursive: true }); fs.writeFileSync(path.join(directory, 'observation.json'), JSON.stringify(evidence, null, 2) + '\n');
+  const sanitized = JSON.stringify(evidence, (_, value) => typeof value === 'string' ? roots.reduce(redactFixturePath, value) : value, 2);
+  fs.mkdirSync(directory, { recursive: true }); fs.writeFileSync(path.join(directory, 'observation.json'), sanitized + '\n');
   console.log(JSON.stringify({ phase: 'complete', passed, evidence: path.relative(repo, path.join(directory, 'observation.json')) }));
-  // Retain only failed owned fixtures for diagnosis. Remove successful fixtures after exact scoped absence.
-  if (passed) for (const root of roots) {
-    const resolved = path.resolve(root), temp = path.resolve(os.tmpdir()) + path.sep;
-    if (!resolved.startsWith(temp) || !path.basename(resolved).startsWith('uct-consumer-') || ownedProcesses(root).length) throw Error('Fixture cleanup boundary failed.');
-    fs.rmSync(resolved, { recursive: true });
-  }
+  console.log(JSON.stringify({ phase: 'fixtures_retained', roots }));
   process.exitCode = passed ? 0 : 1;
 })().catch(error => { console.error(error.message.replaceAll(os.homedir(), '<HOME>')); process.exitCode = 1; });
