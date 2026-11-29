@@ -106,7 +106,7 @@ GitHub Actions builds separate VS Code Marketplace and OpenVSX artifacts. Publis
 
 - Console webviews use nonce-based CSP for scripts and styles.
 - Console payloads are normalized before they are stored, filtered, copied, or sent to chat.
-- Clickable stack traces and `.meta` resolution reject paths that escape the active workspace.
+- Console source links resolve `Assets/` paths relative to the linked Unity project. With no project linked, they use the workspace folders. `.meta` resolution rejects paths that escape the active workspace.
 - TCP attach requires the Unity package to answer the toolkit ping/pong handshake; update `com.rankupgames.unity-cursor-toolkit` if Unity is running but attach reports an older package.
 - The standalone MCP server supports read-only mode and dry-run previews for mutating Unity tools.
 - Dependency audits are part of `npm run validate` and the GitHub Actions workflows.

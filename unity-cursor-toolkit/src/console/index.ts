@@ -11,6 +11,7 @@ import type { IModule, ModuleContext, IStatusBarContributor, QuickAccessAction }
 import { ConsoleBridge } from './consoleBridge';
 import { ConsolePanelProvider } from './consolePanel';
 import { ConsoleMcpTools } from './consoleMcpTools';
+import { getLinkedProjectPath } from '../project/projectHandler';
 import { ConnectionState } from '../core/types';
 
 const MAX_OUTPUT_ENTRIES = 1_000;
@@ -29,7 +30,7 @@ export class ConsoleModule implements IModule {
 	public async activate(ctx: ModuleContext): Promise<void> {
 		this.moduleContext = ctx;
 		this.bridge = new ConsoleBridge(ctx.connectionManager);
-		this.provider = new ConsolePanelProvider(this.bridge, () => this.captureUnityProfilerSnapshot());
+		this.provider = new ConsolePanelProvider(this.bridge, () => this.captureUnityProfilerSnapshot(), getLinkedProjectPath);
 		this.outputChannel = vscode.window.createOutputChannel('Unity Console');
 
 		this.disposables.push(

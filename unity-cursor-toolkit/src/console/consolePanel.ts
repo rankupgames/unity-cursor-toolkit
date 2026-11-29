@@ -15,6 +15,7 @@ const STACK_SOURCE_LOCATION = /\(at (Assets[\\/][^:\r\n]+):(\d+)\)/g;
 const COMPILER_SOURCE_LOCATION = /^(Assets[\\/][^\r\n]+?)\((\d+),\d+\)(?=\s*:)/gm;
 
 export type UnityProfilerSnapshotProvider = () => Promise<string | null>;
+export type LinkedProjectPathProvider = () => string | undefined;
 
 interface ConsoleWebviewMessage {
 	readonly type?: unknown;
@@ -29,12 +30,14 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 
 	private readonly bridge: ConsoleBridge;
 	private readonly unityProfilerSnapshotProvider: UnityProfilerSnapshotProvider | undefined;
+	private readonly linkedProjectPathProvider: LinkedProjectPathProvider | undefined;
 	private currentView: vscode.WebviewView | undefined;
 	private disposables: vscode.Disposable[] = [];
 
-	constructor(bridge: ConsoleBridge, unityProfilerSnapshotProvider?: UnityProfilerSnapshotProvider) {
+	constructor(bridge: ConsoleBridge, unityProfilerSnapshotProvider?: UnityProfilerSnapshotProvider, linkedProjectPathProvider?: LinkedProjectPathProvider) {
 		this.bridge = bridge;
 		this.unityProfilerSnapshotProvider = unityProfilerSnapshotProvider;
+		this.linkedProjectPathProvider = linkedProjectPathProvider;
 
 		this.disposables.push(
 			bridge.onEntry((entry) => {
@@ -204,7 +207,7 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 	}
 
 	private async openFileAtLine(filePath: string, line: number): Promise<void> {
-		for (const fullPath of this.getWorkspaceFileCandidates(filePath)) {
+		for (const fullPath of this.getSourceFileCandidates(filePath)) {
 			try {
 				const doc = await vscode.workspace.openTextDocument(fullPath);
 				const lineNum = Math.max(0, line - 1);
@@ -215,23 +218,24 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 				console.debug(`[ConsolePanel] File not found in folder, trying next: ${error instanceof Error ? error.message : String(error)}`);
 			}
 		}
+		vscode.window.showWarningMessage(`Could not open ${filePath}. Check the source path.`);
 	}
 
-	private getWorkspaceFileCandidates(filePath: string): vscode.Uri[] {
-		const workspaceFolders = vscode.workspace.workspaceFolders;
-		if (workspaceFolders == null) {
-			return [];
-		}
-
+	private getSourceFileCandidates(filePath: string): vscode.Uri[] {
 		const segments = this.getSafeWorkspaceRelativeSegments(filePath);
 		if (segments == null) {
 			return [];
 		}
 
-		return workspaceFolders
-			.map((folder) => {
-				const candidate = vscode.Uri.joinPath(folder.uri, ...segments);
-				return ConsolePanelProvider.isPathInsideWorkspace(folder.uri.fsPath, candidate.fsPath) ? candidate : undefined;
+		const linkedProjectPath = this.linkedProjectPathProvider?.();
+		const roots = linkedProjectPath != null
+			? [vscode.Uri.file(linkedProjectPath)]
+			: (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri);
+
+		return roots
+			.map((root) => {
+				const candidate = vscode.Uri.joinPath(root, ...segments);
+				return ConsolePanelProvider.isPathInsideRoot(root.fsPath, candidate.fsPath) ? candidate : undefined;
 			})
 			.filter((candidate): candidate is vscode.Uri => candidate != null);
 	}
@@ -542,8 +546,8 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 		return Number.isFinite(line) ? line : 1;
 	}
 
-	private static isPathInsideWorkspace(workspacePath: string, targetPath: string): boolean {
-		const relativePath = path.relative(path.resolve(workspacePath), path.resolve(targetPath));
+	private static isPathInsideRoot(rootPath: string, targetPath: string): boolean {
+		const relativePath = path.relative(path.resolve(rootPath), path.resolve(targetPath));
 		return relativePath.length === 0
 			|| (relativePath !== '..' && relativePath.startsWith(`..${path.sep}`) === false && path.isAbsolute(relativePath) === false);
 	}

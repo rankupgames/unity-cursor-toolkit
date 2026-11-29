@@ -5001,6 +5001,43 @@ async function testConsolePanelLogic() {
 		}
 	});
 
+	await testAsync('openFileAtLine resolves Assets paths in a linked Unity project below the workspace', async () => {
+		const originals = [vscode.workspace.workspaceFolders, vscode.workspace.openTextDocument,
+			vscode.window.showTextDocument, vscode.window.showWarningMessage];
+		const linkedRoot = path.join('/workspace', 'Game');
+		const linkedPanel = new ConsolePanelProvider(bridge, undefined, () => linkedRoot);
+		const openedPaths = [], selections = [], warnings = [];
+		let linkedFileExists = true;
+		try {
+			vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file('/workspace'), name: 'test' }];
+			vscode.workspace.openTextDocument = async (uri) => {
+				openedPaths.push(uri.fsPath);
+				if (!linkedFileExists && uri.fsPath.startsWith(linkedRoot + path.sep)) throw new Error('missing');
+				return { uri };
+			};
+			vscode.window.showTextDocument = async (document, options) => {
+				selections.push([document.uri.fsPath, options.selection.start.line]);
+			};
+			vscode.window.showWarningMessage = async (message) => { warnings.push(message); };
+
+			const request = { type: 'openFile', path: 'Assets/Scripts/Player.cs', line: 42 };
+			const linkedFile = path.join(linkedRoot, request.path);
+			await linkedPanel.handleWebviewMessage(request);
+			assert.deepStrictEqual(selections, [[linkedFile, 41]]);
+			assert.deepStrictEqual(warnings, []);
+
+			linkedFileExists = false;
+			await linkedPanel.handleWebviewMessage(request);
+			assert.deepStrictEqual(openedPaths, [linkedFile, linkedFile]);
+			assert.deepStrictEqual(selections, [[linkedFile, 41]]);
+			assert.deepStrictEqual(warnings, ['Could not open Assets/Scripts/Player.cs. Check the source path.']);
+		} finally {
+			[vscode.workspace.workspaceFolders, vscode.workspace.openTextDocument,
+				vscode.window.showTextDocument, vscode.window.showWarningMessage] = originals;
+			linkedPanel.dispose();
+		}
+	});
+
 	panel.dispose();
 	bridge.dispose();
 }
