@@ -2,15 +2,21 @@
  * Batchmode launcher helpers for game_command host=editorBatchmode.
  */
 
+import { createReadStream } from 'fs';
 import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import { spawn } from 'child_process';
 import { terminateOwnedProcessTree } from '../core/unityCliAdapter';
+import { parseUniqueJson } from '../core/uniqueJson';
+import { readUnityProjectVersion, resolveUnityEditorPath } from '../core/unityEditorLauncher';
 import { resolveProjectRoot } from './standaloneProjectTools';
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const CLEANUP_TIMEOUT_MS = 5_000;
+const LOG_TAIL_BYTES = 64 * 1024;
+const MAX_RESULT_BYTES = 8 * 1024 * 1024;
+const RESULT_TOO_LARGE = 'Unity batchmode command result exceeds 8 MiB. The full evidence is available at the result path.';
 const ENTRY_METHOD = 'UnityCursorToolkit.AgentCommands.BatchCommandEntry.Run';
 
 export interface BatchmodeCommandPlan {
@@ -42,7 +48,7 @@ export function shouldUseEditorBatchmode(args: Record<string, unknown>): boolean
 
 export async function buildBatchmodeCommandPlan(args: Record<string, unknown>): Promise<BatchmodeCommandPlan> {
 	const projectPath = resolveProjectRoot();
-	const unityPath = await resolveUnityPath(projectPath, args);
+	const unityPath = resolveUnityPath(projectPath, args);
 	const action = getString(args, 'action', 'list');
 	const commandName = getString(args, 'commandName', getString(args, 'name', ''));
 	const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'uct-batch-'));
@@ -109,18 +115,21 @@ export function executeBatchmodePlan(plan: BatchmodeCommandPlan, timeoutMs: numb
 			finished = true;
 			clearTimeout(timeoutTimer);
 			abortSignal?.removeEventListener('abort', cancel);
-			const result = await readJsonIfPresent(plan.resultPath);
+			const { result, error: resultError } = await readBatchResult(plan.resultPath);
+			const reportedSuccess = (result as { success?: unknown } | undefined)?.success;
+			const invalidResult = exitCode === 0 && typeof reportedSuccess !== 'boolean'
+				? 'Unity exited without a valid command result. Inspect the result path and Editor log before retrying.' : undefined;
 			const stopped = stopReason === 'timed_out'
 				? `Unity batchmode command timed out after ${timeoutMs}ms; its owned process tree was terminated.`
 				: stopReason === 'cancelled' ? 'Unity batchmode command was cancelled; its owned process tree was terminated.' : undefined;
 			resolve({
-				success: failure == null && stopReason == null && exitCode === 0 && isFailureResult(result) === false,
+				success: failure == null && stopReason == null && exitCode === 0 && reportedSuccess === true,
 				plan,
 				exitCode,
 				signal: exitSignal,
 				result,
 				terminationReason: stopReason,
-				error: failure ?? stopped,
+				error: failure ?? stopped ?? resultError ?? invalidResult,
 				logTail: await readLogTail(plan.logPath)
 			});
 		};
@@ -157,73 +166,57 @@ export function executeBatchmodePlan(plan: BatchmodeCommandPlan, timeoutMs: numb
 	});
 }
 
-async function resolveUnityPath(projectPath: string, args: Record<string, unknown>): Promise<string> {
+function resolveUnityPath(projectPath: string, args: Record<string, unknown>): string {
 	const explicit = getString(args, 'unityPath', process.env.UNITY_CURSOR_TOOLKIT_UNITY_PATH ?? '');
 	if (explicit.length > 0) {
 		return explicit;
 	}
 
-	// ProjectVersion selects the installed batchmode Editor executable, not runtime feature behavior.
-	const version = await readUnityProjectVersion(projectPath);
-	const candidates = version ? unityPathCandidates(version) : [];
-	for (const candidate of candidates) {
-		try {
-			await fs.access(candidate);
-			return candidate;
-		} catch {
-			// Try next candidate.
+	const installed = resolveUnityEditorPath(projectPath, { env: {} });
+	if (installed != null) {
+		return installed;
+	}
+
+	const version = readUnityProjectVersion(projectPath);
+	const reason = version == null
+		? 'Could not read a valid Unity Editor version from ProjectSettings/ProjectVersion.txt.'
+		: `Unity Editor ${version} was not found in the default Unity Hub location.`;
+	throw new Error(`${reason} Pass unityPath or set UNITY_CURSOR_TOOLKIT_UNITY_PATH.`);
+}
+
+async function readBatchResult(filePath: string): Promise<{ result?: unknown; error?: string }> {
+	try {
+		const stat = await fs.lstat(filePath);
+		if (!stat.isFile()) return {};
+		if (stat.size > MAX_RESULT_BYTES) return { error: RESULT_TOO_LARGE };
+		const chunks: Buffer[] = [];
+		for await (const chunk of createReadStream(filePath, { end: MAX_RESULT_BYTES })) {
+			chunks.push(chunk);
 		}
-	}
-
-	throw new Error('Unity executable not found. Pass unityPath or set UNITY_CURSOR_TOOLKIT_UNITY_PATH.');
-}
-
-async function readUnityProjectVersion(projectPath: string): Promise<string | null> {
-	try {
-		const content = await fs.readFile(path.join(projectPath, 'ProjectSettings', 'ProjectVersion.txt'), 'utf8');
-		return /^m_EditorVersion:\s*(.+)$/m.exec(content)?.[1]?.trim() ?? null;
+		const bytes = Buffer.concat(chunks);
+		// The inclusive end offset reads one extra byte if the file grew after the stat.
+		if (bytes.length > MAX_RESULT_BYTES) return { error: RESULT_TOO_LARGE };
+		return { result: parseUniqueJson(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) };
 	} catch {
-		return null;
-	}
-}
-
-function unityPathCandidates(version: string): string[] {
-	if (process.platform === 'darwin') {
-		return [`/Applications/Unity/Hub/Editor/${version}/Unity.app/Contents/MacOS/Unity`];
-	}
-	if (process.platform === 'win32') {
-		return [
-			`C:\\Program Files\\Unity\\Hub\\Editor\\${version}\\Editor\\Unity.exe`,
-			`C:\\Program Files\\Unity\\Editor\\Unity.exe`
-		];
-	}
-	return [
-		`/opt/Unity/Hub/Editor/${version}/Editor/Unity`,
-		`/opt/unity/Editor/Unity`
-	];
-}
-
-async function readJsonIfPresent(filePath: string): Promise<unknown> {
-	try {
-		return JSON.parse(await fs.readFile(filePath, 'utf8'));
-	} catch {
-		return undefined;
+		return {};
 	}
 }
 
 async function readLogTail(filePath: string): Promise<string | undefined> {
 	try {
-		const text = await fs.readFile(filePath, 'utf8');
-		return text.split(/\r?\n/).slice(-80).join('\n');
+		const file = await fs.open(filePath, 'r');
+		try {
+			const stat = await file.stat();
+			if (!stat.isFile()) return undefined;
+			const tail = Buffer.alloc(Math.min(stat.size, LOG_TAIL_BYTES));
+			const { bytesRead } = await file.read(tail, 0, tail.length, stat.size - tail.length);
+			return tail.toString('utf8', 0, bytesRead).split(/\r?\n/).slice(-80).join('\n');
+		} finally {
+			await file.close();
+		}
 	} catch {
 		return undefined;
 	}
-}
-
-function isFailureResult(result: unknown): boolean {
-	return typeof result === 'object'
-		&& result != null
-		&& (result as { success?: unknown }).success === false;
 }
 
 function getString(args: Record<string, unknown>, key: string, fallback: string): string {

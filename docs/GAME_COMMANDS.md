@@ -196,9 +196,22 @@ Use `host: "editorBatchmode"` for command list/run calls that should execute in 
 
 A batchmode run requires a registered synchronous `editor.*` command; it does not enter Play Mode for runtime commands.
 
-The MCP server launches Unity with `-batchmode -quit -executeMethod UnityCursorToolkit.AgentCommands.BatchCommandEntry.Run`. Pass `unityPath` or set `UNITY_CURSOR_TOOLKIT_UNITY_PATH` when Unity cannot be found from `ProjectSettings/ProjectVersion.txt`.
+The MCP server launches Unity with `-batchmode -quit -executeMethod UnityCursorToolkit.AgentCommands.BatchCommandEntry.Run`. Automatic selection requires the exact version from `ProjectSettings/ProjectVersion.txt` in the default Unity Hub location. For a custom install location, pass `unityPath` or set `UNITY_CURSOR_TOOLKIT_UNITY_PATH` to the Editor executable.
 
-Batchmode commands return the planned Unity command, temp argument/result paths, Unity exit code, parsed result JSON when present, and the tail of the Unity log. Use normal editor-host commands for rendering, play-mode UI, or any flow that depends on an existing interactive editor session.
+Batchmode commands return the planned Unity command, temp argument/result paths, Unity exit code, parsed result JSON when present, and up to 80 lines from the final 64 KiB of the Unity log. Success requires exit code `0` and a valid UTF-8 JSON result with `success: true` and unique properties. Results above 8 MiB fail the inline reply and remain available at the result path. Use normal editor-host commands for rendering, play-mode UI, or any flow that depends on an existing interactive editor session.
+
+To repeat the static-field inventory investigation on Windows, compile the extension
+and run this command from the repository root:
+
+```shell
+node experiments/headless-investigation/run-proof.js "<Unity 6000.3.9f1 executable>" "<cached Newtonsoft 3.2.2 package directory>"
+```
+
+The runner creates a disposable project and prints the evidence directory. Each
+case keeps its request, outcome, Unity log, and any result together. The outcome
+uses paths relative to the case directory after the owned processes exit. The
+runner checks invalid input, oversized results, timeout, cancellation after command
+entry, and a repeat scan.
 
 ## Project Integration Checklist
 
