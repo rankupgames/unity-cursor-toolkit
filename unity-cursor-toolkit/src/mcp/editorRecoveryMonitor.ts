@@ -4,6 +4,10 @@ import * as path from 'path';
 import type { ICommandSender } from '../core/interfaces';
 import type { FocusResult } from '../core/unityEditorFocus';
 
+function editorProcessId(value: unknown): number | undefined {
+ return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
 export interface RecoveryOptions {
  projectRoot?: string;
  focusEditor?: (root: string, pid?: number) => Promise<FocusResult>;
@@ -58,15 +62,16 @@ export class EditorRecoveryMonitor {
   if (this.disposed) return;
   if (tool === 'project_info') {
    if (!this.matchesProject(payload.projectPath)) { this.finish('project_mismatch'); return; }
-   if (typeof payload.editorPid === 'number') this.editorPid = payload.editorPid;
+   const pid = editorProcessId(payload.editorPid);
+   if (pid == null || (this.statusValue.pending && this.editorPid != null && pid !== this.editorPid)) return;
+   this.editorPid = pid;
   }
-  this.lastResponse = this.now();
-  if (tool === 'editor_validation' && payload.pending === true && this.matchesProject(payload.projectPath)) {
+  if (tool === 'editor_validation' && payload.pending === true) {
+   const observedPid = editorProcessId(payload.editorPid);
+   if (observedPid == null || !this.matchesProject(payload.projectPath)) return;
    const requestId = typeof payload.requestId === 'string' && payload.requestId ? payload.requestId : undefined;
    const startsNewRequest = requestId != null && requestId !== this.statusValue.requestId;
-   const observedPid = typeof payload.editorPid === 'number' && Number.isSafeInteger(payload.editorPid) &&
-    payload.editorPid > 0 ? payload.editorPid : undefined;
-   if (this.editorPid != null && observedPid !== this.editorPid && (!startsNewRequest || observedPid == null)) return;
+   if (this.editorPid != null && observedPid !== this.editorPid && !startsNewRequest) return;
    if (requestId) {
     const parsed = typeof payload.requestedUtc === 'string' ? Date.parse(payload.requestedUtc) : NaN;
     const requestedAt = Number.isFinite(parsed) && parsed <= this.now() ? parsed : undefined;
@@ -78,9 +83,10 @@ export class EditorRecoveryMonitor {
      this.requestedAt ??= requestedAt;
     }
    }
-   if (observedPid != null) this.editorPid = observedPid;
+   this.editorPid = observedPid;
    this.recover('compile_pending', requestId);
   }
+  this.lastResponse = this.now();
  }
  public poll(): Promise<RecoveryStatus> {
   if (this.inFlight) return this.inFlight;
@@ -125,15 +131,20 @@ export class EditorRecoveryMonitor {
   if (!this.isActive(episode)) return this.status;
   const info = this.payload(response);
   if (info) {
-   if (!this.matchesProject(info.projectPath) || (this.editorPid != null && typeof info.editorPid === 'number' && info.editorPid !== this.editorPid)) {
+   const pid = editorProcessId(info.editorPid);
+   if (!this.matchesProject(info.projectPath) || pid == null || (this.editorPid != null && pid !== this.editorPid)) {
     this.finish('project_mismatch', 'The responding Editor does not match the selected project/process.'); return this.status;
    }
-   if (typeof info.editorPid === 'number') this.editorPid = info.editorPid;
+   this.editorPid = pid;
    this.lastResponse = this.now(); this.statusValue.bridgeRecovered = true;
-   if (!this.statusValue.requestId) { this.finish('recovered', 'A fresh selected-project main-thread response was received; compile success is not implied.'); return this.status; }
+   if (!requestId) { this.finish('recovered', 'A fresh selected-project main-thread response was received; compile success is not implied.'); return this.status; }
    const validation = this.payload(await this.sender.request('mcpToolCall', { toolName: 'editor_validation', args: { action: 'status' } }));
    if (!this.isActive(episode)) return this.status;
-   if (validation && this.matchesProject(validation.projectPath) && validation.requestId === this.statusValue.requestId) {
+   if (validation && (!this.matchesProject(validation.projectPath) || editorProcessId(validation.editorPid) !== pid)) {
+    this.statusValue.bridgeRecovered = false;
+    this.finish('project_mismatch', 'The compile status does not match the selected Editor process.'); return this.status;
+   }
+   if (validation && validation.requestId === requestId) {
     if (validation.status === 'failed' || Number(validation.errorCount) > 0) this.finish('compile_failed');
     else if (validation.pending !== true && validation.compileSucceeded === true && validation.success === true) {
      this.statusValue.compileSucceeded = true; this.statusValue.success = true; this.finish('compiled');
@@ -147,7 +158,7 @@ export class EditorRecoveryMonitor {
    const focus = await this.options.focusEditor(this.options.projectRoot as string, this.editorPid);
    if (!this.isActive(episode)) return this.status;
    this.statusValue.lastFocus = focus;
-   if (focus.pid != null) this.editorPid = focus.pid;
+   if (focus.state === 'activated') this.editorPid ??= editorProcessId(focus.pid);
    if (['mismatch', 'ambiguous', 'unsupported', 'not_running', 'not_foreground'].includes(focus.state)) this.finish(focus.state, focus.reason);
    else this.statusValue.state = 'waiting_for_main_thread';
   }
