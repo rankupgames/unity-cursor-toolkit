@@ -53,6 +53,10 @@ from the command palette or the Debug group in Quick Actions.
 The command reads the current mode and offers Debug and Release. The Editor attach
 configuration warns when it reads a mode other than Debug. Changing the mode
 recompiles and reloads scripts. Wait for Unity to reconnect before attaching.
+Toolkit verifies that the connected Mono Editor matches the linked project before
+adding missing entries to `.vscode/launch.json` or starting Editor attach. It
+preserves comments, compounds, and configured ports. Fix a malformed file before
+running the attach command again.
 [Unity Code Optimization API](https://docs.unity.com/en-us/engine/6000.3/script-reference/unityeditor/compilation/compilationpipeline/codeoptimization)
 
 Use `toolkit.editor_lifecycle` with `action: "getCodeOptimization"` to read

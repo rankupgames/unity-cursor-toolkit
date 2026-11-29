@@ -1,40 +1,43 @@
 /*
- Bundles extension/view modules or the standalone test adapter.
- The compile script bundles the test parser after tsc; other targets are optional.
+ Bundles extension/view modules or runtime parsers after TypeScript compilation.
 */
 
 const esbuild = require('esbuild');
+const fs = require('fs');
 const path = require('path');
 
 const watch = process.argv.includes('--watch');
 
 const testAdapter = process.argv.includes('--test-adapter');
-const buildOptions = testAdapter ? {
+const bundleOptions = { platform: 'node', format: 'cjs', bundle: true, sourcemap: true, logLevel: 'info' };
+const targets = testAdapter ? [{
   entryPoints: [path.join(__dirname, '..', 'src', 'core', 'unityCliTestAdapter.ts')],
   outfile: path.join(__dirname, '..', 'out', 'core', 'unityCliTestAdapter.js'),
-  platform: 'node', format: 'cjs', bundle: true, sourcemap: true, logLevel: 'info'
-} : {
+}, {
+  entryPoints: [path.join(__dirname, '..', 'src', 'debug', 'launchJsonGenerator.ts')],
+  outfile: path.join(__dirname, '..', 'out', 'debug', 'launchJsonGenerator.js'),
+  mainFields: ['module', 'main'],
+  banner: { js: '/*! jsonc-parser\n' + fs.readFileSync(require.resolve('jsonc-parser/LICENSE.md'), 'utf8') + '\n*/' }
+}] : [{
   entryPoints: [
     path.join(__dirname, '..', 'src', 'extension.ts'),
     path.join(__dirname, '..', 'src', 'console', 'consolePanel.ts')
   ],
   outdir: path.join(__dirname, '..', 'out-bundle'),
-  platform: 'node',
-  format: 'cjs',
-  bundle: true,
-  sourcemap: true,
   external: ['vscode'],
-  logLevel: 'info'
-};
+}];
 
 async function bundle() {
-  if (watch) {
-    const ctx = await esbuild.context(buildOptions);
-    await ctx.watch();
-    console.log('watching for changes...');
-  } else {
-    await esbuild.build(buildOptions);
-  }
+  await Promise.all(targets.map(async target => {
+    const options = { ...bundleOptions, ...target };
+    if (watch) {
+      const ctx = await esbuild.context(options);
+      await ctx.watch();
+    } else {
+      await esbuild.build(options);
+    }
+  }));
+  if (watch) console.log('watching for changes...');
 }
 
 bundle().catch((e) => { console.error(e); process.exit(1); });

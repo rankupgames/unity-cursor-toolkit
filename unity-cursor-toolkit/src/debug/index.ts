@@ -38,11 +38,18 @@ export class DebugModule implements IModule {
 	public async activate(ctx: ModuleContext): Promise<void> {
 		const status = new DebugStatusContributor();
 		let connectionGeneration = 0;
+		const isCurrentEditor = (projectPath: string, generation: number) => generation === connectionGeneration
+			&& ctx.connectionManager.getVerifiedProjectPath() === projectPath && getLinkedProjectPath() === projectPath;
 		const requireLinkedEditor = () => {
 			const projectPath = getLinkedProjectPath();
 			if (!projectPath || ctx.connectionManager.getVerifiedProjectPath() !== projectPath) {
-				throw new Error('Use Start/Attach to connect to the linked Unity Editor before changing Code Optimization.');
+				throw new Error('Use Start/Attach to connect to the linked Unity Editor first.');
 			}
+			return projectPath;
+		};
+		const requireMonoEditor = () => {
+			const projectPath = requireLinkedEditor();
+			getDebuggerType(ctx.connectionManager.getRuntimeCapabilities());
 			return projectPath;
 		};
 		const readOptimization = async () => {
@@ -52,6 +59,17 @@ export class DebugModule implements IModule {
 			if (generation !== connectionGeneration || projectPath !== requireLinkedEditor()) throw new Error('The Unity connection changed. Try again.');
 			status.mode = mode;
 			return mode;
+		};
+		const prepareLaunchConfig = async (projectPath: string): Promise<boolean> => {
+			const generation = connectionGeneration;
+			const isCurrent = () => isCurrentEditor(projectPath, generation);
+			try {
+				await generateLaunchJson(projectPath, isCurrent);
+				return isCurrent();
+			} catch (error: unknown) {
+				void vscode.window.showErrorMessage(`Unity debug configuration failed for ${projectPath}: ${error instanceof Error ? error.message : String(error)}. Check .vscode/launch.json and retry.`);
+				return false;
+			}
 		};
 		const factory = new UnityDebugAdapterDescriptorFactory(() => ctx.connectionManager.getRuntimeCapabilities());
 		this.disposables.push(
@@ -65,14 +83,21 @@ export class DebugModule implements IModule {
 				_token?: vscode.CancellationToken
 			): Promise<vscode.DebugConfiguration | undefined> {
 				if (config.type === DEBUG_TYPE && config.request === 'attach') {
+					let projectPath: string | undefined;
 					try {
-						getDebuggerType(ctx.connectionManager.getRuntimeCapabilities());
+						if (config.name === UNITY_EDITOR_ATTACH_NAME) projectPath = requireMonoEditor();
+						else getDebuggerType(ctx.connectionManager.getRuntimeCapabilities());
 					} catch (error) {
 						vscode.window.showErrorMessage(String(error));
 						return undefined;
 					}
-					if (config.name === UNITY_EDITOR_ATTACH_NAME) {
+					if (projectPath) {
+						const generation = connectionGeneration;
 						const mode = await readOptimization().catch(() => undefined);
+						if (!isCurrentEditor(projectPath, generation)) {
+							void vscode.window.showErrorMessage('The Unity connection changed. Try again.');
+							return undefined;
+						}
 						if (mode != null && mode !== 'Debug') {
 							void vscode.window.showWarningMessage(`Unity Code Optimization is ${mode}. Use "${SET_OPTIMIZATION_TITLE}" to select Debug before attaching.`);
 						}
@@ -87,18 +112,14 @@ export class DebugModule implements IModule {
 		);
 
 		ctx.registerCommand('unity-cursor-toolkit.debug.attach', async () => {
+			let projectPath: string;
 			try {
-				getDebuggerType(ctx.connectionManager.getRuntimeCapabilities());
+				projectPath = requireMonoEditor();
 			} catch (error) {
 				vscode.window.showErrorMessage(String(error));
 				return;
 			}
-			const projectPath = getLinkedProjectPath();
-			if (projectPath == null) {
-				vscode.window.showWarningMessage('No Unity project attached. Use "Start/Attach" first.');
-				return;
-			}
-			await generateLaunchJson(projectPath);
+			if (!await prepareLaunchConfig(projectPath)) return;
 			await vscode.debug.startDebugging(
 				vscode.workspace.getWorkspaceFolder(vscode.Uri.file(projectPath)),
 				UNITY_EDITOR_ATTACH_NAME
@@ -129,15 +150,10 @@ export class DebugModule implements IModule {
 			connectionGeneration++;
 			status.mode = undefined;
 			try {
-				getDebuggerType(ctx.connectionManager.getRuntimeCapabilities());
-			} catch { return; }
-			const projectPath = getLinkedProjectPath();
-			if (projectPath != null) {
+				const projectPath = requireMonoEditor();
 				void readOptimization().catch(() => {});
-				void generateLaunchJson(projectPath).catch((error: unknown) => {
-					vscode.window.showErrorMessage(`Unity debug configuration failed for ${projectPath}: ${error instanceof Error ? error.message : String(error)}. Check .vscode/launch.json permissions and reconnect.`);
-				});
-			}
+				void prepareLaunchConfig(projectPath);
+			} catch { return; }
 		}));
 	}
 
