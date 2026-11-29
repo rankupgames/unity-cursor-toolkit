@@ -72,6 +72,7 @@ const vscode = {
 			update: async () => {}
 		}),
 		workspaceFolders: null,
+		textDocuments: [],
 		onDidChangeConfiguration: () => ({ dispose() {} }),
 		createFileSystemWatcher: (globPattern) => {
 			_lastCreatedWatcher = createMockFileSystemWatcher(globPattern);
@@ -554,9 +555,11 @@ async function testRuntimeConsumers() {
 		const originalProvider = vscode.debug.registerDebugConfigurationProvider;
 		const originalStart = vscode.debug.startDebugging;
 		const originalError = vscode.window.showErrorMessage;
+		const originalWarning = vscode.window.showWarningMessage;
 		const originalFolder = vscode.workspace.getWorkspaceFolder;
+		const originalDocuments = vscode.workspace.textDocuments;
 		const originalMkdir = fs.promises.mkdir;
-		const commands = new Map(), started = [], errors = [];
+		const commands = new Map(), started = [], errors = [], warnings = [];
 		let provider;
 		let linkedProject = tmpDir;
 		const launchPath = path.join(tmpDir, '.vscode', 'launch.json');
@@ -566,6 +569,7 @@ async function testRuntimeConsumers() {
 		vscode.debug.startDebugging = async (...args) => { started.push(args); return true; };
 		vscode.workspace.getWorkspaceFolder = uri => uri.fsPath === tmpDir ? { uri } : undefined;
 		vscode.window.showErrorMessage = async message => errors.push(message);
+		vscode.window.showWarningMessage = async message => warnings.push(message);
 		try {
 			await module.activate({
 				connectionManager: conn,
@@ -603,6 +607,28 @@ async function testRuntimeConsumers() {
 			assert.strictEqual(started[0][1], editorConfig.name);
 			assert.strictEqual((await provider.resolveDebugConfiguration(undefined, { ...editorConfig })).debugPort, 56000);
 			assert.strictEqual(JSON.parse(fs.readFileSync(launchPath, 'utf8')).configurations[0].name, editorConfig.name);
+
+			const saved = '{ "configurations": [] }';
+			fs.writeFileSync(launchPath, saved);
+			const launchDocument = { uri: { scheme: 'file', fsPath: launchPath }, isDirty: true };
+			const otherLaunchDocument = { uri: { scheme: 'file', fsPath: path.join(tmpDir, 'other', '.vscode', 'launch.json') }, isDirty: true };
+			vscode.workspace.textDocuments = [launchDocument, otherLaunchDocument];
+			conn.disconnect();
+			conn.acceptProjectInfo({ runtime: { isCoreCLR: false, hasDomainReload: true } }, tmpDir);
+			assert.strictEqual(fs.readFileSync(launchPath, 'utf8'), saved, 'Automatic setup must keep the saved file intact while it has unsaved edits');
+			assert.deepStrictEqual(warnings, [], 'Automatic setup must defer silently');
+			await attach();
+			assert.strictEqual(started.length, 1, 'Attach must wait for the launch file to be saved');
+			assert.strictEqual(fs.readFileSync(launchPath, 'utf8'), saved);
+			assert.match(warnings.pop() ?? '', /Save or revert.*\.vscode\/launch\.json/);
+
+			const savedEdits = '{ "configurations": [{ "name": "Custom", "type": "node", "request": "launch" }] }';
+			fs.writeFileSync(launchPath, savedEdits);
+			launchDocument.isDirty = false;
+			await attach();
+			assert.strictEqual(started.length, 2);
+			assert.deepStrictEqual(JSON.parse(fs.readFileSync(launchPath, 'utf8')).configurations.map(config => config.name),
+				['Custom', editorConfig.name, 'Attach to Unity Player']);
 		} finally {
 			await module.deactivate();
 			conn.dispose();
@@ -610,7 +636,9 @@ async function testRuntimeConsumers() {
 			vscode.debug.registerDebugConfigurationProvider = originalProvider;
 			vscode.debug.startDebugging = originalStart;
 			vscode.window.showErrorMessage = originalError;
+			vscode.window.showWarningMessage = originalWarning;
 			vscode.workspace.getWorkspaceFolder = originalFolder;
+			vscode.workspace.textDocuments = originalDocuments;
 			fs.promises.mkdir = originalMkdir;
 			assert.strictEqual(path.dirname(tmpDir), fs.realpathSync(os.tmpdir()));
 			assert.ok(path.basename(tmpDir).startsWith('uct-debug-project-'));
