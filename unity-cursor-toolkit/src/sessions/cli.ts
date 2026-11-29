@@ -3,6 +3,7 @@
 /** Read existing profiler artifacts without connecting to or starting Unity. */
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { DuplicateJsonFieldError, parseUniqueJson } from '../core/uniqueJson';
 
 type JsonObject = Record<string, unknown>;
 type Rule = (value: unknown) => boolean;
@@ -10,7 +11,17 @@ type ErrorCode = 'invalid_arguments' | 'not_found' | 'unsafe_path' | 'too_large'
 const MAX_BYTES = 64 * 1024 * 1024; // Matches the recorder's temporary artifact budget.
 const SESSION_ROOT = ['Library', 'UnityCursorToolkit', 'ProfilerSessions'];
 const USAGE = 'Usage: sessions <list|read|console> --project <Unity-project> [--scope saved|temp] [--id <session-id>]\n'
+	+ '       sessions compare --project <Unity-project> --id <before-id> --other-id <after-id> [--other-project <Unity-project>]\n'
 	+ 'Default scope: saved. Clipboard captures use temp until explicitly saved. Output is JSON.\n';
+const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const FRAME_TIMINGS = ['cpuFrameTimeMs', 'gpuFrameTimeMs', 'cpuMainThreadFrameTimeMs',
+	'cpuRenderThreadFrameTimeMs', 'cpuMainThreadPresentWaitTimeMs'] as const;
+type FrameTiming = Record<(typeof FRAME_TIMINGS)[number], number>;
+type Metric = {
+	category: string; name: string; unit: string; timingNanoseconds: boolean;
+	valid: boolean; count: number; min: number; max: number; avg: number; values?: number[];
+};
+type Summary = { status: 'recorded' | 'missing' | 'invalid' | 'empty'; sampleCount: number; min: number | null; max: number | null; avg: number | null };
 
 class SessionError extends Error {
 	constructor(readonly code: ErrorCode, message: string) { super(message); }
@@ -28,7 +39,7 @@ const shape = (required: Record<string, Rule>, optional: Record<string, Rule> = 
 	&& Object.entries(required).every(([key, rule]) => Object.prototype.hasOwnProperty.call(value, key) && rule(value[key]))
 	&& Object.keys(value).every(key => Object.prototype.hasOwnProperty.call(required, key)
 		|| (Object.prototype.hasOwnProperty.call(optional, key) && optional[key](value[key])));
-const fields = (names: string[], rule: Rule): Record<string, Rule> => Object.fromEntries(names.map(name => [name, rule]));
+const fields = (names: readonly string[], rule: Rule): Record<string, Rule> => Object.fromEntries(names.map(name => [name, rule]));
 const logType: Rule = value => ['log', 'warning', 'error', 'exception', 'assert'].includes(value as string);
 const occurrence = shape({ index: count, timestampUtc: timestamp, elapsedMs: finite });
 const group = shape({ ...fields(['key', 'message', 'firstFrame', 'stackTrace'], text), type: logType,
@@ -44,7 +55,7 @@ const sessionRule = shape({
 	...fields(['consoleEntryCount', 'consoleErrorGroupCount', 'frameBufferLength'], count),
 	...fields(['consoleTrimmed', 'isPlaying', 'isPaused', 'isCompiling', 'hierarchyEnabled', 'deepProfiling', 'frameTimingStatsEnabled'], boolean),
 	metrics: array(metric), warnings: array(text),
-	frameTimings: array(shape(fields(['cpuFrameTimeMs', 'gpuFrameTimeMs', 'cpuMainThreadFrameTimeMs', 'cpuRenderThreadFrameTimeMs', 'cpuMainThreadPresentWaitTimeMs'], finite))),
+	frameTimings: array(shape(fields(FRAME_TIMINGS, finite))),
 	hotFrames: array(shape({ frameIndex: count, threadName: text, cpuFrameTimeMs: finite, gpuFrameTimeMs: finite })),
 	hotPaths: array(shape({ name: text, path: text, framesSeen: count, ...fields(['totalTimeMs', 'selfTimeMs', 'maxTimeMs', 'gcBytes', 'calls'], finite) }))
 }, { loadedScenes: array(shape({ name: text, path: text, isActive: boolean })) });
@@ -53,24 +64,30 @@ const transcriptRule = shape({ sessionId: nonempty, startedUtc: timestamp, captu
 	entries: array(shape({ index: count, key: nonempty, type: logType, timestampUtc: timestamp, elapsedMs: finite })),
 	groups: dictionary(group), errorGroups: dictionary(errorGroup) });
 
-function parseOptions(argv: string[]): { action: string; project: string; scope: string; id?: string } {
+function parseOptions(argv: string[]): { action: string; project: string; scope: string; id?: string; otherId?: string; otherProject?: string } {
 	const [action, ...args] = argv;
-	if (!['list', 'read', 'console'].includes(action) || args.length % 2 !== 0) {
+	if (!['list', 'read', 'console', 'compare'].includes(action) || args.length % 2 !== 0) {
 		throw new SessionError('invalid_arguments', USAGE.trim());
 	}
+	const keys = ['--project', '--scope', '--id'];
+	if (action === 'compare') keys.push('--other-id', '--other-project');
 	const values = new Map<string, string>();
 	for (let index = 0; index < args.length; index += 2) {
 		const key = args[index], value = args[index + 1];
-		if (!['--project', '--scope', '--id'].includes(key) || values.has(key) || !value.trim() || value.startsWith('--')) {
+		if (!keys.includes(key) || values.has(key) || !value.trim() || value.startsWith('--')) {
 			throw new SessionError('invalid_arguments', 'Options must be known, unique, and have a nonempty value.');
 		}
 		values.set(key, value);
 	}
 	const project = values.get('--project'), scope = values.get('--scope') ?? 'saved', id = values.get('--id');
-	if (!project || !['saved', 'temp'].includes(scope) || (action === 'list' ? id !== undefined : !id || !/^[A-Za-z0-9_-]{1,128}$/.test(id))) {
-		throw new SessionError('invalid_arguments', 'Specify --project, scope saved or temp, and --id only for read or console.');
+	const otherId = values.get('--other-id'), otherProject = values.get('--other-project');
+	if (!project || !['saved', 'temp'].includes(scope) || (action === 'list' ? id !== undefined : !id || !SESSION_ID.test(id))) {
+		throw new SessionError('invalid_arguments', 'Specify --project, scope saved or temp, and --id for read, console, or compare.');
 	}
-	return { action, project, scope, id };
+	if (action === 'compare' && (scope !== 'saved' || !otherId || !SESSION_ID.test(otherId))) {
+		throw new SessionError('invalid_arguments', 'Compare requires two saved capture IDs in --id and --other-id.');
+	}
+	return { action, project, scope, id, otherId, otherProject };
 }
 
 function isWithin(root: string, candidate: string): boolean {
@@ -109,21 +126,7 @@ async function readObject(file: string): Promise<JsonObject> {
 		if (!Buffer.from(source, 'utf8').equals(buffer.subarray(0, length))) {
 			throw new SessionError('invalid_artifact', 'Artifact JSON must use valid UTF-8.');
 		}
-		// Parse first, then reject duplicate keys that JSON.parse would otherwise replace.
-		const parsed: unknown = JSON.parse(source);
-		const stack: Array<Set<string> | null> = [];
-		const expectingKey: boolean[] = [];
-		for (const match of source.matchAll(/"(?:\\.|[^"\\])*"|[{}\[\],:]/g)) {
-			const token = match[0];
-			if (token === '{' || token === '[') { stack.push(token === '{' ? new Set() : null); expectingKey.push(token === '{'); }
-			else if (token === '}' || token === ']') { stack.pop(); expectingKey.pop(); }
-			else if (token === ',' && stack[stack.length - 1]) expectingKey[stack.length - 1] = true;
-			else if (token.startsWith('"') && expectingKey[stack.length - 1]) {
-				const key: string = JSON.parse(token), keys = stack[stack.length - 1]!;
-				if (keys.has(key)) throw new SessionError('invalid_artifact', 'Artifact JSON contains duplicate fields.');
-				keys.add(key); expectingKey[stack.length - 1] = false;
-			}
-		}
+		const parsed = parseUniqueJson(source);
 		if (!object(parsed)) throw new SessionError('invalid_artifact', 'Artifact JSON must contain an object.');
 		return parsed;
 	}
@@ -133,6 +136,93 @@ function validateSession(value: JsonObject, id: string): void {
 	if (!sessionRule(value) || value.id !== id || Date.parse(value.startedUtc as string) > Date.parse(value.capturedUtc as string)) {
 		throw new SessionError('invalid_artifact', 'The session is incomplete, unsupported, or does not match the selected ID.');
 	}
+}
+
+const unavailable = (status: 'missing' | 'invalid' | 'empty'): Summary => (
+	{ status, sampleCount: 0, min: null, max: null, avg: null }
+);
+
+function summarizeFrames(frames: FrameTiming[], name: keyof FrameTiming): Summary {
+	if (!frames.length) return unavailable('empty');
+	// Unity uses zero GPU frame time when GPU timing is unavailable.
+	const samples = name === 'gpuFrameTimeMs' ? frames.filter(frame => frame.gpuFrameTimeMs !== 0) : frames;
+	if (!samples.length) return unavailable('missing');
+	let min = Infinity, max = -Infinity, avg = 0;
+	for (const frame of samples) {
+		const value = frame[name];
+		min = Math.min(min, value);
+		max = Math.max(max, value);
+		avg += value / samples.length;
+	}
+	if (!Number.isFinite(avg)) throw new SessionError('invalid_artifact', 'The frame timing average is outside the supported numeric range.');
+	return { status: 'recorded', sampleCount: samples.length, min, max, avg };
+}
+
+function summarizeMetric(value: Metric | undefined): Summary {
+	if (!value) return unavailable('missing');
+	if (!value.valid) return unavailable('invalid');
+	if (value.values !== undefined && value.values.length !== value.count) {
+		throw new SessionError('invalid_artifact', 'A counter sample count does not match its raw values.');
+	}
+	if (!value.count) return unavailable('empty');
+	const { min, max, avg } = value;
+	// Unity sums the samples as doubles before dividing by the count.
+	const roundoff = Number.EPSILON * Math.max(Math.abs(min), Math.abs(max)) * value.count;
+	if (min > max || avg < min - roundoff || avg > max + roundoff) {
+		throw new SessionError('invalid_artifact', 'A counter average or range is inconsistent.');
+	}
+	if (value.values !== undefined) {
+		let sampleMin = Infinity, sampleMax = -Infinity, sum = 0;
+		for (const sample of value.values) {
+			sampleMin = Math.min(sampleMin, sample);
+			sampleMax = Math.max(sampleMax, sample);
+			sum += sample;
+		}
+		const sampleAvg = sum / value.count;
+		if (sampleMin !== min || sampleMax !== max || !Number.isFinite(sampleAvg) || Math.abs(sampleAvg - avg) > roundoff) {
+			throw new SessionError('invalid_artifact', 'A counter summary does not match its raw samples.');
+		}
+	}
+	return { status: 'recorded', sampleCount: value.count, min, max, avg };
+}
+
+function pair(before: Summary, after: Summary) {
+	const averageDelta = before.avg === null || after.avg === null ? null : after.avg - before.avg;
+	if (averageDelta !== null && !Number.isFinite(averageDelta)) {
+		throw new SessionError('invalid_artifact', 'The average delta is outside the supported numeric range.');
+	}
+	return { before, after, averageDelta };
+}
+
+function indexMetrics(metrics: Metric[]): Map<string, Metric> {
+	const index = new Map<string, Metric>();
+	for (const metric of metrics) {
+		const key = JSON.stringify([metric.category, metric.name, metric.unit, metric.timingNanoseconds]);
+		if (index.has(key)) throw new SessionError('invalid_artifact', 'A capture repeats a counter identity.');
+		index.set(key, metric);
+	}
+	return index;
+}
+
+function compareSessions(before: JsonObject, after: JsonObject): JsonObject {
+	const first = indexMetrics(before.metrics as Metric[]), second = indexMetrics(after.metrics as Metric[]);
+	const keys = [...new Set([...first.keys(), ...second.keys()])].sort();
+	const metadata = ({ id, capturedUtc, unityVersion, frameTimingStatsEnabled, frameTimings }: JsonObject) => (
+		{ id, capturedUtc, unityVersion, frameTimingStatsEnabled, frameTimingRowCount: (frameTimings as FrameTiming[]).length }
+	);
+	return {
+		before: metadata(before),
+		after: metadata(after),
+		frameTimings: FRAME_TIMINGS.map(name => ({
+			name, unit: 'ms',
+			...pair(summarizeFrames(before.frameTimings as FrameTiming[], name), summarizeFrames(after.frameTimings as FrameTiming[], name))
+		})),
+		counters: keys.map(key => {
+			const firstMetric = first.get(key), secondMetric = second.get(key);
+			const { category, name, unit, timingNanoseconds } = (firstMetric ?? secondMetric)!;
+			return { category, name, unit, timingNanoseconds, ...pair(summarizeMetric(firstMetric), summarizeMetric(secondMetric)) };
+		})
+	};
 }
 
 function validateTranscript(value: JsonObject, session: JsonObject): void {
@@ -170,13 +260,24 @@ function validateTranscript(value: JsonObject, session: JsonObject): void {
 	}
 }
 
-async function execute(argv: string[]): Promise<JsonObject> {
-	const options = parseOptions(argv);
-	const project = await fs.realpath(path.resolve(options.project));
-	const directory = await fs.realpath(path.join(project, ...SESSION_ROOT, options.scope));
+async function scopeDirectory(projectPath: string, scope: string): Promise<string> {
+	const project = await fs.realpath(path.resolve(projectPath));
+	const directory = await fs.realpath(path.join(project, ...SESSION_ROOT, scope));
 	if (!isWithin(project, directory) || !(await fs.stat(directory)).isDirectory()) {
 		throw new SessionError('unsafe_path', 'Session storage must be a directory inside the selected project.');
 	}
+	return directory;
+}
+
+async function loadSession(directory: string, id: string): Promise<JsonObject> {
+	const session = await readObject(await artifactPath(directory, id + '.json'));
+	validateSession(session, id);
+	return session;
+}
+
+async function execute(argv: string[]): Promise<JsonObject> {
+	const options = parseOptions(argv);
+	const directory = await scopeDirectory(options.project, options.scope);
 	if (options.action === 'list') {
 		const names = (await fs.readdir(directory)).filter(name => name.endsWith('.json') && !name.endsWith('.console.json')).sort();
 		const sessions: JsonObject[] = [];
@@ -187,9 +288,14 @@ async function execute(argv: string[]): Promise<JsonObject> {
 		return { success: true, sessions };
 	}
 	const id = options.id!;
-	const session = await readObject(await artifactPath(directory, id + '.json'));
-	validateSession(session, id);
+	const session = await loadSession(directory, id);
 	if (options.action === 'read') return { success: true, session };
+	if (options.action === 'compare') {
+		const otherDirectory = options.otherProject ? await scopeDirectory(options.otherProject, options.scope) : directory;
+		const otherId = options.otherId!;
+		const other = otherDirectory === directory && otherId === id ? session : await loadSession(otherDirectory, otherId);
+		return { success: true, comparison: compareSessions(session, other) };
+	}
 	// Persisted absolute paths are historical metadata, never read destinations.
 	const consoleTranscript = await readObject(await artifactPath(directory, id + '.console.json'));
 	validateTranscript(consoleTranscript, session);
@@ -204,6 +310,7 @@ if (process.argv.length === 3 && process.argv[2] === '--help') {
 	}, (error: unknown) => {
 		const systemCode = (error as NodeJS.ErrnoException)?.code;
 		const failure = error instanceof SessionError ? error
+			: error instanceof DuplicateJsonFieldError ? new SessionError('invalid_artifact', 'Artifact JSON contains duplicate fields.')
 			: error instanceof SyntaxError ? new SessionError('invalid_artifact', 'Artifact JSON is malformed.')
 				: systemCode === 'ENOENT' ? new SessionError('not_found', 'The selected project, storage directory, or artifact does not exist.')
 					: new SessionError('read_failed', 'The selected artifact could not be read. Check its permissions and capture state.');

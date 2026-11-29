@@ -82,6 +82,96 @@ test('older compact captures without loaded scenes or raw counter arrays remain 
 	assert.strictEqual(result.status, 0, result.stderr);
 	assert.deepStrictEqual(JSON.parse(result.stdout).session, compact); reset();
 });
+test('compare reports frame and counter changes with preserved inputs and explicit missing samples', () => {
+	const otherProject = path.join(root, 'second project');
+	const otherSaved = path.join(otherProject, 'Library', 'UnityCursorToolkit', 'ProfilerSessions', 'saved');
+	fs.mkdirSync(otherSaved, { recursive: true });
+	const before = clone(session), after = clone(session);
+	const otherId = 'newer-fixture', otherFile = path.join(otherSaved, otherId + '.json');
+	const timing = cpu => ({
+		cpuFrameTimeMs: cpu, gpuFrameTimeMs: 0, cpuMainThreadFrameTimeMs: cpu,
+		cpuRenderThreadFrameTimeMs: 0, cpuMainThreadPresentWaitTimeMs: 0
+	});
+	delete before.loadedScenes;
+	delete before.metrics[0].values;
+	before.frameTimings = [timing(10), { ...timing(20), gpuFrameTimeMs: 6 }];
+	before.metrics.push({ ...before.metrics[0], name: 'only-before' });
+	after.id = otherId;
+	after.frameTimings = [timing(11)];
+	after.metrics[0] = { ...after.metrics[0], count: 3, min: 0, max: 6, avg: 3, values: [0, 3, 6] };
+	after.metrics.push(
+		{ ...after.metrics[0], name: 'only-after', count: 0, valid: false, values: [] },
+		{ ...after.metrics[0], name: 'only-before', unit: 'bytes', count: 0, values: [] }
+	);
+	write(sessionFile, before);
+	write(otherFile, after);
+	try {
+		const args = ['--id', id, '--other-id', otherId, '--other-project', otherProject];
+		const result = invoke('compare', ...args);
+		assert.strictEqual(result.status, 0, result.stderr);
+		const { success, comparison } = JSON.parse(result.stdout);
+		assert.strictEqual(success, true);
+		assert.strictEqual(comparison.before.id, id);
+		assert.strictEqual(comparison.after.id, otherId);
+		const frame = comparison.frameTimings.find(row => row.name === 'cpuFrameTimeMs');
+		assert.deepStrictEqual(frame.before, { status: 'recorded', sampleCount: 2, min: 10, max: 20, avg: 15 });
+		assert.deepStrictEqual(frame.after, { status: 'recorded', sampleCount: 1, min: 11, max: 11, avg: 11 });
+		assert.strictEqual(frame.averageDelta, -4);
+		const gpu = comparison.frameTimings.find(row => row.name === 'gpuFrameTimeMs');
+		assert.deepStrictEqual(gpu.before, { status: 'recorded', sampleCount: 1, min: 6, max: 6, avg: 6 });
+		assert.deepStrictEqual(gpu.after, { status: 'missing', sampleCount: 0, min: null, max: null, avg: null });
+		assert.strictEqual(gpu.averageDelta, null);
+		assert.strictEqual(comparison.before.frameTimingRowCount, 2);
+		assert.strictEqual(comparison.after.frameTimingRowCount, 1);
+		assert.strictEqual(comparison.frameTimings.find(row => row.name === 'cpuMainThreadPresentWaitTimeMs').before.avg, 0);
+		const common = comparison.counters.find(row => row.name === 'counter');
+		assert.strictEqual(common.before.sampleCount, 1);
+		assert.strictEqual(common.after.sampleCount, 3);
+		assert.strictEqual(common.after.min, 0);
+		assert.strictEqual(common.averageDelta, 2);
+		assert.strictEqual(comparison.counters.find(row => row.name === 'only-after').before.status, 'missing');
+		assert.strictEqual(comparison.counters.find(row => row.name === 'only-after').after.status, 'invalid');
+		assert.strictEqual(comparison.counters.find(row => row.name === 'only-before' && row.unit === 'count').after.status, 'missing');
+		const empty = comparison.counters.find(row => row.name === 'only-before' && row.unit === 'bytes');
+		assert.deepStrictEqual(empty.after, { status: 'empty', sampleCount: 0, min: null, max: null, avg: null });
+		assert.strictEqual(empty.averageDelta, null);
+		assert.strictEqual(fs.readFileSync(sessionFile, 'utf8'), JSON.stringify(before));
+		assert.strictEqual(fs.readFileSync(otherFile, 'utf8'), JSON.stringify(after));
+		after.frameTimings = [];
+		write(otherFile, after);
+		const unavailable = JSON.parse(invoke('compare', ...args).stdout).comparison.frameTimings[0];
+		assert.strictEqual(unavailable.after.status, 'empty');
+		assert.strictEqual(unavailable.averageDelta, null);
+		after.metrics.push(after.metrics[0]);
+		write(otherFile, after);
+		failure(invoke('compare', ...args), 'invalid_artifact');
+	} finally { reset(); }
+});
+test('compare defaults to the same project and requires two saved capture IDs', () => {
+	assert.strictEqual(invoke('compare', '--id', id, '--other-id', id).status, 0);
+	failure(invoke('compare', '--id', id), 'invalid_arguments');
+	failure(invoke('compare', '--id', id, '--other-id', '../escape'), 'invalid_arguments');
+	failure(invoke('compare', '--id', id, '--other-id', id, '--scope', 'temp'), 'invalid_arguments');
+	failure(invoke('read', '--id', id, '--other-id', id), 'invalid_arguments');
+	failure(invoke('compare', '--id', id, '--other-id', 'missing'), 'not_found');
+});
+test('compare rejects contradictory counter summaries without changing either saved capture', () => {
+	const otherId = 'inconsistent-summary', otherFile = path.join(saved, otherId + '.json');
+	const before = fs.readFileSync(sessionFile, 'utf8');
+	try {
+		for (const patch of [
+			{ count: 2 }, { min: 3, max: 1 }, { avg: 9, values: undefined },
+			{ count: 3, min: 0, max: 6, avg: 2, values: [0, 3, 6] },
+			{ count: 3, min: 0, max: 7, avg: 3, values: [0, 3, 6] }
+		]) {
+			const after = { ...session, id: otherId, metrics: [{ ...session.metrics[0], ...patch }] };
+			write(otherFile, after);
+			failure(invoke('compare', '--id', id, '--other-id', otherId), 'invalid_artifact');
+			assert.strictEqual(fs.readFileSync(sessionFile, 'utf8'), before);
+			assert.strictEqual(fs.readFileSync(otherFile, 'utf8'), JSON.stringify(after));
+		}
+	} finally { fs.unlinkSync(otherFile); }
+});
 test('console loads the adjacent matching transcript without following embedded paths', () => {
 	const result = invoke('console', '--id', id);
 	assert.strictEqual(result.status, 0, result.stderr);

@@ -80,6 +80,18 @@ captures the visible main Unity Editor window, overwrites one stable PNG in
 `Application.temporaryCachePath`, and appends the absolute image path to the
 clipboard text.
 
+## Compare Saved Play Sessions
+
+From the installed extension directory, use Node to compare two saved captures.
+
+```bash
+node out/sessions/cli.js compare --project "<Unity project>" --id "<before ID>" --other-id "<after ID>"
+```
+
+Use `list --project "<Unity project>"` with the same entrypoint to find capture IDs.
+The comparison reports sample counts, timing and counter changes, and missing data.
+It reads both captures without starting Unity or changing either file.
+
 ## Packaging
 
 ```bash
