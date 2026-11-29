@@ -119,10 +119,13 @@ const vscode = {
 		registerDebugConfigurationProvider: () => ({ dispose() {} }),
 		startDebugging: async () => false
 	},
-	Uri: {
-		file: (p) => ({ fsPath: p, toString: () => `file://${p}` }),
-		parse: (s) => ({ fsPath: s.replace('file://', ''), toString: () => s }),
-		joinPath: (base, ...parts) => ({ fsPath: path.join(base.fsPath, ...parts) })
+	Uri: class {
+		constructor(fsPath) { this.fsPath = fsPath; }
+		get scheme() { return 'file'; }
+		toString() { return 'file://' + this.fsPath; }
+		static file(fsPath) { return new this(fsPath); }
+		static parse(value) { return this.file(value.replace('file://', '')); }
+		static joinPath(base, ...parts) { return this.file(path.join(base.fsPath, ...parts)); }
 	},
 	StatusBarAlignment: { Left: 1, Right: 2 },
 	ThemeColor: class { constructor(id) { this.id = id; } },
@@ -4638,6 +4641,54 @@ async function testProjectHandler() {
 		clearLinkedProjectOnExit();
 
 		assert.strictEqual(getCurrentProjectUri(), undefined);
+	});
+
+	await testAsync('Explorer previews metadata for the selected workspace asset and the palette still prompts', async () => {
+		const { ProjectModule } = require(path.join(outDir, 'project', 'index'));
+		const manifest = require('../package.json');
+		const commandId = 'unity-cursor-toolkit.resolveMeta';
+		assert.ok(manifest.contributes.menus['explorer/context'].some(item => item.command === commandId));
+
+		const assetPath = path.join('Assets', 'Player Settings.asset');
+		const folders = ['first', 'second'].map(name => {
+			const root = path.join(tmpDir, name);
+			const asset = path.join(root, assetPath);
+			fs.mkdirSync(path.dirname(asset), { recursive: true });
+			fs.writeFileSync(asset, '');
+			fs.writeFileSync(asset + '.meta', 'guid: ' + name);
+			return { uri: vscode.Uri.file(root) };
+		});
+		const originalFolders = vscode.workspace.workspaceFolders;
+		const originalInput = vscode.window.showInputBox;
+		const originalShow = vscode.window.showTextDocument;
+		const commands = new Map();
+		const previews = [];
+		let prompts = 0;
+		const projectModule = new ProjectModule();
+		vscode.workspace.workspaceFolders = folders;
+		vscode.window.showInputBox = async () => { prompts++; return assetPath; };
+		vscode.window.showTextDocument = async (document, options) => previews.push([document.getText(), options.preview]);
+		try {
+			await projectModule.activate({
+				extensionContext: createMockExtensionContext(tmpDir),
+				registerCommand: (name, run) => commands.set(name, run),
+				registerToolProvider() {},
+				registerStatusBarContributor() {}
+			});
+			const resolveMeta = commands.get(commandId);
+			await resolveMeta(vscode.Uri.joinPath(folders[1].uri, assetPath));
+			assert.deepStrictEqual(previews, [['guid: second', true]]);
+			assert.strictEqual(prompts, 0);
+
+			await resolveMeta();
+			assert.strictEqual(prompts, 1);
+			assert.deepStrictEqual(previews[1], ['guid: first', true]);
+		} finally {
+			await projectModule.deactivate();
+			vscode.workspace.workspaceFolders = originalFolders;
+			vscode.window.showInputBox = originalInput;
+			vscode.window.showTextDocument = originalShow;
+		}
 	});
 
 	fs.rmSync(tmpDir, { recursive: true, force: true });

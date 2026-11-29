@@ -45,7 +45,8 @@
     "onCommand:unity-cursor-toolkit.debug.setCodeOptimization",
     "onCommand:unity-cursor-toolkit.doctor",
     "onCommand:unity-cursor-toolkit.tests.list",
-    "onCommand:unity-cursor-toolkit.tests.run"
+    "onCommand:unity-cursor-toolkit.tests.run",
+    "onCommand:unity-cursor-toolkit.resolveMeta"
   ],
   "main": "./out/extension.js",
   "extensionKind": [
@@ -366,6 +367,13 @@
       ]
     },
     "menus": {
+      "explorer/context": [
+        {
+          "command": "unity-cursor-toolkit.resolveMeta",
+          "when": "resourceScheme == file && resource =~ /\\/(Assets|Packages)\\// && resourceExtname != .meta && !listMultiSelection",
+          "group": "z_commands"
+        }
+      ],
       "view/title": [
         {
           "command": "unity-cursor-toolkit.hierarchy.refresh",

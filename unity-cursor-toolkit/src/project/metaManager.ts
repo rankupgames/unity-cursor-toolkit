@@ -36,25 +36,26 @@ export class MetaManager implements vscode.Disposable {
 		}
 	}
 
-	public async resolveMetaInteractive(): Promise<void> {
-		const input = await vscode.window.showInputBox({
+	/** Preview the selected Explorer asset's metadata, or prompt for a path from the Command Palette. */
+	public async resolveMetaInteractive(asset?: vscode.Uri): Promise<void> {
+		const target = asset ?? await vscode.window.showInputBox({
 			prompt: 'Asset path (e.g. Assets/Scripts/Player.cs)',
 			placeHolder: 'Assets/Scripts/Player.cs'
 		});
 
-		if (input == null || input.trim().length === 0) {
+		if (target == null) {
 			return;
 		}
 
-		const result = await this.resolveMetaFile(input.trim());
+		const result = await this.resolveMetaFile(target);
 		if (result) {
 			const doc = await vscode.workspace.openTextDocument({ content: result, language: 'yaml' });
 			await vscode.window.showTextDocument(doc, { preview: true });
 		}
 	}
 
-	public async resolveMetaFile(assetPath: string): Promise<string | null> {
-		const requestedAssetPath = assetPath.trim();
+	public async resolveMetaFile(asset: string | vscode.Uri): Promise<string | null> {
+		const requestedAssetPath = typeof asset === 'string' ? asset.trim() : asset.fsPath;
 		if (requestedAssetPath.length === 0) {
 			return null;
 		}

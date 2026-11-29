@@ -35,8 +35,9 @@ export class ProjectModule implements IModule {
 		this.metaManager = new MetaManager();
 		this.disposables.push(this.metaManager);
 
-		ctx.registerCommand('unity-cursor-toolkit.resolveMeta', async () => {
-			await this.metaManager?.resolveMetaInteractive();
+		ctx.registerCommand('unity-cursor-toolkit.resolveMeta', async resource => {
+			const asset = resource instanceof vscode.Uri && resource.scheme === 'file' ? resource : undefined;
+			await this.metaManager?.resolveMetaInteractive(asset);
 		});
 
 		ctx.registerCommand('unity-cursor-toolkit.openProject', async () => {
