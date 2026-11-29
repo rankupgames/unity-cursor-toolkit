@@ -12,6 +12,7 @@ const xmlParser = require('xml2js') as {
 	parseStringPromise(xml: string, options: { strict: boolean; explicitArray: boolean; explicitRoot: boolean }): Promise<unknown>;
 };
 const REPORT_LIMIT = 8 * 1024 * 1024;
+const TEST_PACKAGES = ['com.unity.test-framework', 'com.unity.ext.nunit'];
 type RecordValue = Record<string, unknown>;
 const record = (value: unknown): RecordValue | null => value != null && typeof value === 'object' && !Array.isArray(value) ? value as RecordValue : null;
 const escapeRegex = (value: string): string => value.replace(/[$.*+?^{}()|[\]\\]/g, '\\$&');
@@ -37,8 +38,7 @@ function nativeFailure(snapshot: UnityTestSnapshot, result: Extract<UnityCliResu
 	// Raw streams/excerpts/native messages can contain credentials or arbitrary machine paths.
 	return fail(snapshot, result.error.code, 'Unity CLI test operation failed (' + result.error.code + ').',
 		result.error.code === 'tests_failed' ? 'Inspect the normalized test failures.'
-			: result.error.code === 'cancelled' || result.error.code === 'timed_out' ? 'Inspect the interrupted run before retrying.'
-			: 'Check the pinned CLI, exact Editor, and project state before retrying.', result);
+			: redact(result.error.recovery, ''), result);
 }
 function filterPattern(filters: UnityTestFilters | undefined): string | undefined {
 	if (filters === undefined) { return undefined; }
@@ -65,10 +65,19 @@ function packageMetadata(projectPath: string, executable: string, packageId: str
 	} else if (dependency.source === 'embedded') {
 		candidates.push(path.join(projectPath, 'Packages', packageId, 'package.json'));
 	} else if (dependency.source === 'local' && typeof requested === 'string' && requested.startsWith('file:')) {
-		candidates.push(path.resolve(projectPath, 'Packages', requested.slice(5), 'package.json'));
+		if (!dependency.version.startsWith('file:') || dependency.version.length === 5 || requested.length === 5) { return null; }
+		const packages = path.join(projectPath, 'Packages');
+		try {
+			const locked = fs.realpathSync.native(path.resolve(packages, dependency.version.slice(5), 'package.json'));
+			const selected = fs.realpathSync.native(path.resolve(packages, requested.slice(5), 'package.json'));
+			if (selected !== locked) { return null; }
+			candidates.push(locked);
+		} catch { return null; }
 	} else if (dependency.source === 'registry' && typeof dependency.url === 'string' && dependency.url.length > 0) {
 		const cache = path.join(projectPath, 'Library', 'PackageCache');
-		for (const entry of fs.readdirSync(cache)) {
+		let entries: string[];
+		try { entries = fs.readdirSync(cache); } catch { return null; }
+		for (const entry of entries) {
 			if (entry.startsWith(packageId + '@')) { candidates.push(path.join(cache, entry, 'package.json')); }
 		}
 	} else { return null; }
@@ -94,7 +103,7 @@ function text(value: unknown): string {
 	if (node && typeof node._ === 'string' && Object.keys(node).every(key => key === '_' || key === '$')) { return node._; }
 	throw new Error('Invalid text');
 }
-async function normalizeReport(xml: string, snapshot: UnityTestSnapshot, filters: UnityTestFilters | undefined, projectPath: string): Promise<boolean> {
+async function normalizeReport(xml: string, filters: UnityTestFilters | undefined, projectPath: string): Promise<Pick<UnityTestSnapshot, 'tests' | 'selection' | 'summary'> & { cancelled: boolean }> {
 	if (Buffer.byteLength(xml, 'utf8') > REPORT_LIMIT || /<!DOCTYPE|<!ENTITY/i.test(xml)) { throw new Error('Unsupported XML'); }
 	const parsed = record(await xmlParser.parseStringPromise(xml, { strict: true, explicitArray: true, explicitRoot: true }));
 	const root = record(parsed?.['test-run']);
@@ -142,11 +151,10 @@ async function normalizeReport(xml: string, snapshot: UnityTestSnapshot, filters
 	if (typeof attributes.result !== 'string' || !['Passed', 'Failed', 'Failed(Child)', 'Skipped', 'Skipped:Ignored', 'Inconclusive', 'Cancelled', 'Canceled'].includes(attributes.result)) { throw new Error('Invalid run result'); }
 	if (attributes.result === 'Cancelled' || attributes.result === 'Canceled' || attributes.label === 'Cancelled' || attributes.label === 'Canceled') { cancelled = true; }
 	if ((attributes.result === 'Passed' && (actual.failed > 0 || cancelled)) || (attributes.result.startsWith('Failed') && actual.failed === 0 && !cancelled)) { throw new Error('Run/leaf mismatch'); }
-	snapshot.tests = tests.sort((a, b) => a.fullName < b.fullName ? -1 : a.fullName > b.fullName ? 1 : 0);
-	snapshot.selection = snapshot.tests.map(test => test.fullName);
-	snapshot.summary = { total: tests.length, passed: 0, failed: 0, skipped: 0, inconclusive: 0, notRun: 0, durationMs: duration(attributes.duration) };
-	for (const test of tests) { snapshot.summary[test.status === 'not_run' ? 'notRun' : test.status]++; }
-	return cancelled;
+	tests.sort((a, b) => a.fullName < b.fullName ? -1 : a.fullName > b.fullName ? 1 : 0);
+	const summary = { total: tests.length, passed: 0, failed: 0, skipped: 0, inconclusive: 0, notRun: 0, durationMs: duration(attributes.duration) };
+	for (const test of tests) { summary[test.status === 'not_run' ? 'notRun' : test.status]++; }
+	return { tests, selection: tests.map(test => test.fullName), summary, cancelled };
 }
 
 /** CLI test execution only. Discovery and dry-run require the bridge backend. */
@@ -179,16 +187,18 @@ export class UnityCliTestAdapter {
 		const interrupted = (): UnityTestSnapshot | undefined => request.signal?.aborted
 			? fail(snapshot, 'cancelled', 'Test request was cancelled.', 'Retry when ready.')
 			: Date.now() >= deadline ? fail(snapshot, 'timed_out', 'Test request exceeded its deadline.', 'Inspect the run before retrying.') : undefined;
-		const checkState = (): void => {
-			if (!fs.statSync(path.join(projectPath, 'Assets')).isDirectory()) { throw new Error('invalid_project'); }
-			if (fs.existsSync(path.join(projectPath, 'Temp', 'UnityLockfile'))) { throw new Error('project_locked'); }
-			if (readUnityProjectVersion(projectPath) !== snapshot.editorVersion) { throw new Error('invalid_project'); }
+		const checkState = (): UnityTestSnapshot | undefined => {
+			try {
+				if (fs.statSync(path.join(projectPath, 'Assets')).isDirectory()) {
+					if (fs.existsSync(path.join(projectPath, 'Temp', 'UnityLockfile'))) {
+						return fail(snapshot, 'project_locked', 'The Unity project is already open.', 'Close the project normally before running CLI tests.');
+					}
+					if (readUnityProjectVersion(projectPath) === snapshot.editorVersion) { return undefined; }
+				}
+			} catch { /* An inaccessible Assets directory also prevents a test run. */ }
+			return fail(snapshot, 'invalid_project', 'The Unity project is unavailable or its declared Editor version changed.', 'Check the Assets directory and ProjectSettings/ProjectVersion.txt before retrying.');
 		};
-		try { checkState(); } catch (error) {
-			const code = (error as Error).message === 'project_locked' ? 'project_locked' : 'invalid_project';
-			return fail(snapshot, code, 'Unity project is unavailable or already open.', 'Close the project normally or repair its metadata before starting a CLI run.');
-		}
-		let stopped = interrupted(); if (stopped) { return stopped; }
+		let stopped = checkState() ?? interrupted(); if (stopped) { return stopped; }
 		const options = () => ({ timeoutMs: Math.max(1, deadline - Date.now()), signal: request.signal, readOnly: false });
 		const probe = await this.cli.probe(options());
 		if (!probe.ok) { return nativeFailure(snapshot, probe); }
@@ -199,49 +209,67 @@ export class UnityCliTestAdapter {
 		if (!Array.isArray(rows)) { return fail(snapshot, 'test_metadata_unavailable', 'Installed Editor metadata is invalid.', 'Inspect the pinned CLI Editor inventory.'); }
 		const matches = rows.map(record).filter(row => row?.version === snapshot.editorVersion);
 		if (matches.length === 0) { return fail(snapshot, 'missing_editor', 'The exact declared Editor is not installed.', 'Install that exact Editor before running tests.'); }
-		const editor = matches.length === 1 ? matches[0] : null;
-		if (!editor || typeof editor.location !== 'string' || !path.isAbsolute(editor.location) || typeof editor.modules !== 'string' || !['x86_64', 'arm64'].includes(String(editor.architecture))) {
+		if (matches.length > 1) {
+			return fail(snapshot, 'ambiguous_editor', 'Multiple installed Editors match ' + snapshot.editorVersion + '.', 'Check unity editors -i and correct the duplicate installation entries before retrying.');
+		}
+		const editor = matches[0];
+		const executable = editor?.location;
+		if (!editor || typeof executable !== 'string' || !path.isAbsolute(executable) || typeof editor.modules !== 'string' || !['x86_64', 'arm64'].includes(String(editor.architecture))) {
 			return fail(snapshot, 'test_metadata_unavailable', 'Exact Editor path, modules or architecture metadata is unavailable.', 'Repair the installed Editor inventory; no fallback is used.');
 		}
+		let editorFile: fs.Stats | undefined;
+		try { editorFile = fs.statSync(executable, { throwIfNoEntry: false }); } catch {
+			return fail(snapshot, 'test_metadata_unavailable', 'The exact Editor executable could not be inspected.', 'Check access to the installed Editor before retrying.');
+		}
+		if (!editorFile?.isFile()) {
+			return fail(snapshot, 'missing_editor', 'The exact Editor executable is missing from its recorded location.', 'Repair the installation of that Editor before running tests.');
+		}
+		let unresolvedPackages = TEST_PACKAGES;
 		try {
-			if (!fs.statSync(editor.location).isFile()) { throw new Error('Missing Editor executable'); }
 			const manifest = record(JSON.parse(fs.readFileSync(path.join(projectPath, 'Packages', 'manifest.json'), 'utf8')));
 			const lock = record(JSON.parse(fs.readFileSync(path.join(projectPath, 'Packages', 'packages-lock.json'), 'utf8')));
-			if (!manifest || !record(manifest.dependencies) || !lock || !record(lock.dependencies) || !packageMetadata(projectPath, editor.location, 'com.unity.test-framework', manifest, lock)
-				|| !packageMetadata(projectPath, editor.location, 'com.unity.ext.nunit', manifest, lock)) { throw new Error('Missing test package metadata'); }
-			checkState();
-		} catch (error) {
-			return fail(snapshot, (error as Error).message === 'project_locked' ? 'project_locked' : 'missing_module',
-				'The exact Editor or resolved test-framework/NUnit package metadata is unavailable.', 'Repair the project and required test packages; no installation or upgrade is performed.');
+			if (manifest && record(manifest.dependencies) && lock && record(lock.dependencies)) {
+				unresolvedPackages = TEST_PACKAGES.filter(id => !packageMetadata(projectPath, executable, id, manifest, lock));
+			}
+		} catch { /* An unreadable manifest or lock cannot prove either package is resolved. */ }
+		if (unresolvedPackages.length > 0) {
+			const packages = unresolvedPackages.join(', ');
+			const version = redact(snapshot.editorVersion, projectPath);
+			return checkState() ?? fail(snapshot, 'missing_module', 'Cannot verify ' + packages + ' for Unity ' + version + '.',
+				'Resolve ' + packages + ' for Unity ' + version + ' in Package Manager before retrying.');
 		}
-		stopped = interrupted(); if (stopped) { return stopped; }
+		stopped = checkState() ?? interrupted(); if (stopped) { return stopped; }
 		request.onSelected?.(snapshot.editorVersion);
-		stopped = interrupted(); if (stopped) { return stopped; }
+		stopped = interrupted() ?? checkState(); if (stopped) { return stopped; }
 		let directory: string | undefined;
 		try {
 			directory = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-cli-tests-'));
 			const output = path.join(directory, 'results.xml'), remaining = Math.max(1, deadline - Date.now());
-			const args = [projectPath, '--mode', snapshot.mode, '--editor-version', snapshot.editorVersion, '--editor-path', editor.location,
+			const args = [projectPath, '--mode', snapshot.mode, '--editor-version', snapshot.editorVersion, '--editor-path', executable,
 				'--architecture', String(editor.architecture), '--output', output, '--report-format', 'nunit', '--timeout', String(Math.max(1, Math.floor(remaining / 1000) - 1))];
 			if (pattern) { args.push('--filter', pattern); }
 			args.push('--', '-nographics');
 			const result = await this.cli.invoke('test', args, { timeoutMs: remaining, signal: request.signal, readOnly: false });
 			if (!result.ok && result.error.code !== 'tests_failed') { return nativeFailure(snapshot, result); }
+			stopped = interrupted(); if (stopped) { return stopped; }
 			if (result.ok) {
 				const data = record(result.data), reports = record(data?.reports);
 				if (data?.projectPath !== projectPath || data.output !== output || reports?.nunit !== output) { throw new Error('Result provenance mismatch'); }
 			}
 			if (!fs.statSync(output).isFile() || fs.statSync(output).size > REPORT_LIMIT) { throw new Error('Missing or oversized report'); }
-			const cancelled = await normalizeReport(fs.readFileSync(output, 'utf8'), snapshot, request.filters, projectPath);
+			const { cancelled, ...report } = await normalizeReport(fs.readFileSync(output, 'utf8'), request.filters, projectPath);
+			stopped = interrupted(); if (stopped) { return stopped; }
+			if (report.summary.total > 0 && !cancelled) {
+				if (report.summary.notRun > 0) { throw new Error('Incomplete run'); }
+				if ((result.ok && report.summary.failed > 0) || (!result.ok && report.summary.failed === 0 && report.summary.inconclusive === 0)) { throw new Error('Native/report mismatch'); }
+			}
+			Object.assign(snapshot, report);
 			if (snapshot.summary.total === 0) { return fail(snapshot, 'no_tests', 'No tests matched the requested selection.', 'Check the mode and literal filters.'); }
-			if (snapshot.summary.notRun > 0 && !cancelled) { throw new Error('Incomplete run'); }
 			if (cancelled) { return fail(snapshot, 'cancelled', 'The test report contains cancelled results.', 'Inspect the interrupted tests before retrying.', result); }
-			if ((result.ok && snapshot.summary.failed > 0) || (!result.ok && snapshot.summary.failed === 0 && snapshot.summary.inconclusive === 0)) { throw new Error('Native/report mismatch'); }
 			if (!result.ok) { return nativeFailure(snapshot, result); }
 			snapshot.success = true; snapshot.status = 'completed'; return snapshot;
 		} catch {
-			snapshot.tests = []; snapshot.selection = []; snapshot.summary = { total: 0, passed: 0, failed: 0, skipped: 0, inconclusive: 0, notRun: 0, durationMs: 0 };
-			return fail(snapshot, 'invalid_results', 'Unity CLI did not produce a complete consistent NUnit report.', 'Inspect the Editor and report; no partial result is treated as success.');
+			return interrupted() ?? fail(snapshot, 'invalid_results', 'Unity CLI did not produce a complete consistent NUnit report.', 'Inspect the Editor and report; no partial result is treated as success.');
 		} finally {
 			if (directory && path.dirname(directory) === os.tmpdir() && path.basename(directory).startsWith('uct-cli-tests-')) {
 				try { fs.rmSync(directory, { recursive: true, force: true }); } catch {
