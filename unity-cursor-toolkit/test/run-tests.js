@@ -4881,6 +4881,87 @@ async function testConsolePanelLogic() {
 		assert.ok(!addEntryBody.includes('applyFilter();'), 'Streaming one entry must not rescan the entire DOM');
 	});
 
+	function startConsoleWebview() {
+		const controls = new Map(), links = [], messages = [], windowHandlers = new Map();
+		function createElement(tag) {
+			const children = [];
+			const node = {
+				dataset: {}, style: {}, listeners: new Map(),
+				addEventListener(event, run) { this.listeners.set(event, run); },
+				appendChild(child) { children.push(child); },
+				querySelectorAll() { return children; },
+				set innerHTML(value) { this.html = value; children.length = 0; },
+				get innerHTML() { return this.html; },
+				set textContent(value) {
+					this.html = String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+				},
+				get outerHTML() { return '<' + tag + '>' + this.html + '</' + tag + '>'; }
+			};
+			if (tag === 'a') links.push(node);
+			return node;
+		}
+		for (const id of ['log-area', 'count', 'copy', 'filter', 'search', 'clear', 'chat']) {
+			controls.set(id, createElement('div'));
+		}
+		controls.get('filter').value = 'all';
+		controls.get('search').value = '';
+		const html = panel.getHtml({ cspSource: 'vscode-webview:' });
+		const script = html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1];
+		require('vm').runInNewContext(script, {
+			document: { getElementById: id => controls.get(id), createElement },
+			window: { addEventListener: (name, run) => windowHandlers.set(name, run) },
+			acquireVsCodeApi: () => ({ postMessage: message => messages.push({ ...message }) }),
+			setTimeout: run => run(), clearTimeout() {}
+		});
+		const receive = data => windowHandlers.get('message')({ data });
+		return { controls, links, messages, receive };
+	}
+
+	test('compiler diagnostics and stack traces open their source lines from the Console', () => {
+		const { controls, links, messages, receive } = startConsoleWebview();
+		receive({ type: 'bulk', entries: [{
+			type: 'error', timestamp: '12:00:00', message: 'Assets/Scripts/Player Move.cs(19,7): error CS1002',
+			stackTrace: 'Player.Update () (at Assets/Scripts/Player.cs:42)'
+		}] });
+		assert.deepStrictEqual(links.map(link => [link.href, link.dataset.path, link.dataset.line]), [
+			['#', 'Assets/Scripts/Player Move.cs', '19'],
+			['#', 'Assets/Scripts/Player.cs', '42']
+		]);
+		for (const link of links) {
+			let prevented = false;
+			controls.get('log-area').listeners.get('click')({
+				target: { closest: selector => selector === 'a[data-path]' ? link : null },
+				preventDefault: () => { prevented = true; }
+			});
+			assert.ok(prevented);
+		}
+		assert.deepStrictEqual(messages.slice(1), [
+			{ type: 'openFile', path: 'Assets/Scripts/Player Move.cs', line: 19 },
+			{ type: 'openFile', path: 'Assets/Scripts/Player.cs', line: 42 }
+		]);
+	});
+
+	test('Copy Visible copies the rendered severity and search results', () => {
+		const { controls, messages, receive } = startConsoleWebview();
+		receive({ type: 'bulk', entries: [
+			{ type: 'error', timestamp: '12:00:00', message: 'Keep this error' },
+			{ type: 'warning', timestamp: '12:00:01', message: 'Keep this warning' },
+			{ type: 'error', timestamp: '12:00:02', message: 'Hide this error' }
+		] });
+		const filter = controls.get('filter'), search = controls.get('search'), copy = controls.get('copy');
+		filter.value = 'error';
+		filter.listeners.get('change')();
+		search.value = 'keep';
+		search.listeners.get('input')();
+		assert.strictEqual(copy.disabled, false);
+		copy.listeners.get('click')();
+		assert.deepStrictEqual(messages.at(-1), { type: 'copy', text: '[ERROR] [12:00:00] Keep this error' });
+
+		receive({ type: 'clear' });
+		assert.strictEqual(copy.disabled, true);
+		assert.strictEqual(messages.length, 2);
+	});
+
 	await testAsync('webview clear clears bridge entries', async () => {
 		const localEmitter = new MockEventEmitter();
 		const localBridge = new ConsoleBridge({ onMessage: localEmitter.event });

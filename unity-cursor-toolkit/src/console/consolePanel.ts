@@ -11,6 +11,9 @@ import * as path from 'path';
 import { ConsoleBridge } from './consoleBridge';
 import type { ConsoleEntry } from '../core/types';
 
+const STACK_SOURCE_LOCATION = /\(at (Assets[\\/][^:\r\n]+):(\d+)\)/g;
+const COMPILER_SOURCE_LOCATION = /^(Assets[\\/][^\r\n]+?)\((\d+),\d+\)(?=\s*:)/gm;
+
 export type UnityProfilerSnapshotProvider = () => Promise<string | null>;
 
 interface ConsoleWebviewMessage {
@@ -307,8 +310,8 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 		}
 		.toolbar input[type="text"]::placeholder { color: var(--vscode-input-placeholderForeground); }
 		.count { margin-left: auto; color: var(--vscode-descriptionForeground); font-size: 11px; white-space: nowrap; }
-		.log-stack a { color: var(--vscode-textLink-foreground); cursor: pointer; text-decoration: underline; }
-		.log-stack a:hover { color: var(--vscode-textLink-activeForeground); }
+		.log-entry a { color: var(--vscode-textLink-foreground); }
+		.log-entry a:hover { color: var(--vscode-textLink-activeForeground); }
 		.highlight { background: var(--vscode-editor-findMatchHighlightBackground, rgba(234,92,0,0.33)); border-radius: 2px; }
 
 		.log-area { flex: 1; overflow-y: auto; padding: 4px 10px; background: var(--vscode-sideBar-background); }
@@ -333,7 +336,7 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 			<option value="log">Logs</option>
 		</select>
 		<input type="text" id="search" placeholder="Search..." />
-		<button id="copy" title="Copy">Copy</button>
+		<button id="copy" disabled>Copy Visible</button>
 		<button id="clear">Clear</button>
 		<button id="chat">Send to Chat</button>
 		<span class="count" id="count">0 entries</span>
@@ -344,8 +347,8 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 	<script nonce="${nonce}">
 		const vscode = acquireVsCodeApi();
 		const logArea = document.getElementById('log-area');
-		const emptyEl = document.getElementById('empty');
 		const countEl = document.getElementById('count');
+		const copyEl = document.getElementById('copy');
 		const filterEl = document.getElementById('filter');
 		const searchEl = document.getElementById('search');
 		let maxEntries = ${maxEntries};
@@ -361,16 +364,26 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 			return d.innerHTML;
 		}
 
-		function linkifyStack(stack) {
-			var escaped = escapeHtml(stack);
-			return escaped.replace(/\(at (Assets\/[^:]+):(\d+)\)/g, function(m, path, line) {
-				return '(at <a data-path="' + escapeHtml(path) + '" data-line="' + line + '">' + escapeHtml(path) + ':' + line + '</a>)';
-			});
+		function renderSourceLinks(text, pattern, term = '') {
+			let html = '';
+			let start = 0;
+			for (const match of text.matchAll(pattern)) {
+				const [location, file, line] = match;
+				html += highlightText(text.slice(start, match.index), term);
+				const link = document.createElement('a');
+				link.href = '#';
+				link.dataset.path = file;
+				link.dataset.line = line;
+				link.innerHTML = highlightText(location, term);
+				html += link.outerHTML;
+				start = match.index + location.length;
+			}
+			return html + highlightText(text.slice(start), term);
 		}
 
 		function highlightText(text, term) {
-			if (term.length === 0) return text;
 			var escaped = escapeHtml(text);
+			if (term.length === 0) return escaped;
 			var safeTerm = term.replace(/[.*+?^$\\{\\}()|\\[\\]\\\\]/g, '\\\\$&');
 			var re = new RegExp('(' + safeTerm + ')', 'gi');
 			return escaped.replace(re, '<span class="highlight">$1</span>');
@@ -380,13 +393,12 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 			var div = document.createElement('div');
 			div.className = 'log-entry ' + e.type;
 			div.dataset.type = e.type;
-			div.dataset.msg = (e.message || '').toLowerCase();
 			div.dataset.search = ((e.message || '') + '\\n' + (e.stackTrace || '')).toLowerCase();
 
-			var msgHtml = searchTerm ? highlightText(e.message, searchTerm) : escapeHtml(e.message);
+			var msgHtml = renderSourceLinks(e.message, ${COMPILER_SOURCE_LOCATION}, searchTerm);
 			var html = '<span class="log-ts">' + escapeHtml(e.timestamp) + '</span>' + msgHtml;
 			if (e.stackTrace) {
-				html += '<div class="log-stack">' + linkifyStack(e.stackTrace) + '</div>';
+				html += '<div class="log-stack">' + renderSourceLinks(e.stackTrace, ${STACK_SOURCE_LOCATION}) + '</div>';
 			}
 			div.innerHTML = html;
 			return div;
@@ -407,6 +419,14 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 
 		function updateCount() {
 			countEl.textContent = visibleCount + '/' + entries.length;
+			copyEl.disabled = visibleCount === 0;
+		}
+
+		function clearEntries() {
+			entries = [];
+			visibleCount = 0;
+			logArea.innerHTML = '<div class="empty">Cleared</div>';
+			updateCount();
 		}
 
 		function applyFilter() {
@@ -422,8 +442,8 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 			logArea.innerHTML = '';
 			if (entries.length === 0) {
 				logArea.innerHTML = '<div class="empty">Waiting for Unity console output...</div>';
-				countEl.textContent = '0';
 				visibleCount = 0;
+				updateCount();
 				return;
 			}
 			entries.forEach(function(e) { logArea.appendChild(renderEntry(e)); });
@@ -457,8 +477,9 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 		});
 
 		logArea.addEventListener('click', function(evt) {
-			var target = evt.target;
-			if (target.tagName === 'A' && target.dataset.path) {
+			var target = evt.target.closest('a[data-path]');
+			if (target) {
+				evt.preventDefault();
 				vscode.postMessage({ type: 'openFile', path: target.dataset.path, line: parseInt(target.dataset.line, 10) || 1 });
 			}
 		});
@@ -473,8 +494,12 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 			}, 200);
 		});
 
-		document.getElementById('copy').addEventListener('click', function() {
-			var text = entries.map(function(e) {
+		copyEl.addEventListener('click', function() {
+			if (visibleCount === 0) return;
+			var rendered = logArea.querySelectorAll('.log-entry');
+			var text = entries.filter(function(_, index) {
+				return rendered[index].style.display !== 'none';
+			}).map(function(e) {
 				var line = '[' + e.type.toUpperCase() + '] [' + e.timestamp + '] ' + e.message;
 				if (e.stackTrace) line += '\\n' + e.stackTrace;
 				return line;
@@ -483,9 +508,7 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 		});
 
 		document.getElementById('clear').addEventListener('click', function() {
-			entries = [];
-			logArea.innerHTML = '<div class="empty">Cleared</div>';
-			countEl.textContent = '0';
+			clearEntries();
 			vscode.postMessage({ type: 'clear' });
 		});
 
@@ -504,10 +527,7 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 				entries = (msg.entries || []).slice(-maxEntries);
 				rebuildAll();
 			} else if (msg.type === 'clear') {
-				entries = [];
-				visibleCount = 0;
-				logArea.innerHTML = '<div class="empty">Cleared</div>';
-				countEl.textContent = '0';
+				clearEntries();
 			}
 		});
 
