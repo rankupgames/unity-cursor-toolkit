@@ -43,7 +43,9 @@ public class Sentinel { public static int value = 42; }
 		.replace('</Project>', '<ItemGroup><ProjectReference Include="../User/User.csproj"/><ProjectReference Include="../Package/Package.csproj"/></ItemGroup></Project>'));
 	fs.writeFileSync(path.join(fixture, 'Runner/Probe.cs'), String.raw`
 using System;
+using System.IO;
 using System.Linq;
+using System.Reflection;
 using UnityCursorToolkit.MCP;
 namespace UnityEngine {
 	public static class Application { public static string dataPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "InventoryProject", "Assets"); }
@@ -51,10 +53,11 @@ namespace UnityEngine {
 }
 namespace UnityEditor.Compilation {
 	public enum AssembliesType { Editor }
-	public class Assembly { public string name; public string outputPath = "Library/ScriptAssemblies/Test.dll"; public string[] sourceFiles; }
+	public class Assembly { public string name; public string outputPath; public string[] sourceFiles; }
 	public static class CompilationPipeline {
+		public static string UserOutputPath = typeof(Dangerous).Assembly.Location;
 		public static Assembly[] GetAssemblies(AssembliesType value) => new[] {
-			new Assembly { name = typeof(Dangerous).Assembly.GetName().Name, sourceFiles = new[] { "Assets/User.cs" } },
+			new Assembly { name = typeof(Dangerous).Assembly.GetName().Name, outputPath = UserOutputPath, sourceFiles = new[] { "Assets/User.cs" } },
 			new Assembly { name = typeof(PackageState).Assembly.GetName().Name, sourceFiles = new[] { "Packages/example/Package.cs" } },
 			new Assembly { name = typeof(Probe).Assembly.GetName().Name, sourceFiles = new[] { "Packages/toolkit/Inventory.cs" } }
 		};
@@ -68,6 +71,15 @@ namespace UnityCursorToolkit.MCP {
 public static class Probe {
 	public static void Main() {
 		if (Sentinel.value != 42) throw new Exception("Invalid sentinel");
+		var userAssembly = typeof(Sentinel).Assembly;
+		var loadedFromMemory = Assembly.Load(File.ReadAllBytes(userAssembly.Location));
+		if (loadedFromMemory.GetName().Name != userAssembly.GetName().Name || !string.IsNullOrEmpty(loadedFromMemory.Location))
+			throw new Exception("Expected a second assembly with the same name and no location");
+		UnityEditor.Compilation.CompilationPipeline.UserOutputPath = Path.ChangeExtension(userAssembly.Location, ".other");
+		var unmatched = StaticInventoryTool.Collect();
+		if (unmatched.assembliesScanned != 0 || unmatched.fields.Count != 0)
+			throw new Exception("A matching assembly name must not replace the compiled output path");
+		UnityEditor.Compilation.CompilationPipeline.UserOutputPath = userAssembly.Location;
 		var tool = new StaticInventoryTool();
 		string json = tool.HandleCommand("{\"action\":\"scan\"}");
 		var payload = System.Text.Json.JsonDocument.Parse(json).RootElement.GetProperty("staticsInventory");
@@ -77,6 +89,7 @@ public static class Probe {
 			var field = fields.Single(field => field.GetProperty("type").GetString() == entry.Item1 && field.GetProperty("field").GetString() == entry.Item2);
 			if (field.GetProperty("fieldType").GetString() != "System.Int32" || field.GetProperty("hasCleanupAttribute").GetBoolean() != entry.Item3) throw new Exception("Wrong field metadata");
 		}
+		if (payload.GetProperty("assembliesScanned").GetInt32() != 1) throw new Exception("Expected one compiled user assembly");
 		if (!payload.GetProperty("truncated").GetBoolean() || payload.GetProperty("typesScanned").GetInt32() > 2048 || fields.Length > 4096) throw new Exception("Inventory limits were ignored");
 		if (payload.GetProperty("errors").GetArrayLength() != 0 || Sentinel.value != 42) throw new Exception("Inventory executed or changed user state");
 		string invalid = tool.HandleCommand("{\"action\":\"report\"}");
