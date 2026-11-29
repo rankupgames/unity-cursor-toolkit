@@ -14,6 +14,9 @@ namespace UnityCursorToolkit.MCP
 	[MCPTool("coreclr_migration")]
 	internal sealed class StaticInventoryTool : IToolHandler
 	{
+		private static readonly StringComparison PathComparison = Path.DirectorySeparatorChar == '\\'
+			? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
 		public string ToolName => "coreclr_migration";
 		public string Description => "Read loaded user static field metadata without reading or changing values.";
 
@@ -37,16 +40,17 @@ namespace UnityCursorToolkit.MCP
 			foreach (var assembly in AssemblyEnumerator.GetLoaded())
 			{
 				if (result.truncated || timer.ElapsedMilliseconds >= result.maxDurationMs) { result.truncated = true; break; }
-				if (!userAssemblies.ContainsKey(assembly.GetName().Name)) continue;
+				string name = assembly.GetName().Name;
+				if (!userAssemblies.TryGetValue(name, out string output) || !MatchesCompiledOutput(assembly, output)) continue;
 				if (result.assembliesScanned >= result.maxAssemblies) { result.truncated = true; break; }
 				result.assembliesScanned++;
 				Type[] types;
 				try { types = assembly.GetTypes(); }
 				catch (ReflectionTypeLoadException error) {
 					types = error.Types;
-					result.errors.Add(assembly.GetName().Name + ": some types could not be loaded.");
+					result.errors.Add(name + ": some types could not be loaded.");
 				}
-				catch (Exception error) { result.errors.Add(assembly.GetName().Name + ": " + error.Message); continue; }
+				catch (Exception error) { result.errors.Add(name + ": " + error.Message); continue; }
 				foreach (var type in types)
 				{
 					if (type == null) continue;
@@ -57,7 +61,7 @@ namespace UnityCursorToolkit.MCP
 						{
 							if (result.fields.Count >= result.maxFields || timer.ElapsedMilliseconds >= result.maxDurationMs) { result.truncated = true; break; }
 							result.fields.Add(new StaticField {
-								assembly = assembly.GetName().Name,
+								assembly = name,
 								type = type.FullName ?? type.Name,
 								field = field.Name,
 								fieldType = field.FieldType.FullName ?? field.FieldType.Name,
@@ -75,13 +79,20 @@ namespace UnityCursorToolkit.MCP
 			return result;
 		}
 
+		internal static bool MatchesCompiledOutput(System.Reflection.Assembly assembly, string output)
+		{
+			if (assembly.IsDynamic) return false;
+			string location = assembly.Location;
+			return !string.IsNullOrEmpty(location) && (string.Equals(location, output, PathComparison)
+				|| string.Equals(Path.GetFullPath(location), output, PathComparison));
+		}
+
 		internal static Dictionary<string, string> GetUserAssemblyOutputs(Stopwatch timer, int maxDurationMs, out bool truncated)
 		{
 			truncated = false;
 			var userAssemblies = new Dictionary<string, string>(StringComparer.Ordinal);
 			string projectRoot = Directory.GetParent(Application.dataPath).FullName;
 			string assetsRoot = Path.GetFullPath(Application.dataPath) + Path.DirectorySeparatorChar;
-			var comparison = Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 			foreach (var assembly in CompilationPipeline.GetAssemblies(AssembliesType.Editor))
 			{
 				// Source ownership, not name prefixes: package and engine assemblies are excluded.
@@ -89,7 +100,7 @@ namespace UnityCursorToolkit.MCP
 				bool ownsAllSources = true;
 				foreach (string source in assembly.sourceFiles)
 				{
-					if (!Path.GetFullPath(Path.IsPathRooted(source) ? source : Path.Combine(projectRoot, source)).StartsWith(assetsRoot, comparison)) { ownsAllSources = false; break; }
+					if (!Path.GetFullPath(Path.IsPathRooted(source) ? source : Path.Combine(projectRoot, source)).StartsWith(assetsRoot, PathComparison)) { ownsAllSources = false; break; }
 					if (timer.ElapsedMilliseconds >= maxDurationMs) { truncated = true; break; }
 				}
 				if (truncated) break;

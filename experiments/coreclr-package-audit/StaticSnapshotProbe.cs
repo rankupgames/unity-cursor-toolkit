@@ -9,7 +9,24 @@ using UnityEditor;
 using UnityEngine;
 
 public static class SnapshotSentinel { public static int InitializerCalls; public static int GetterCalls; }
-public static class SnapshotValues { public static int Number; public static string Text; public static int[] Items; public static object Custom; public static string Large; }
+public static class SnapshotValues
+{
+	public static int Number;
+	public static string Text;
+	public static int[] Items;
+	public static List<int> ListValues;
+	public static Dictionary<string, int> MapValues;
+	public static HashSet<int> SetValues;
+	public static Queue<int> QueueValues;
+	public static Stack<int> StackValues;
+	public static SnapshotDerivedList DerivedList;
+	public static object Custom;
+	public static string Large;
+}
+public sealed class SnapshotDerivedList : List<int>
+{
+	public new int Count { get { SnapshotSentinel.GetterCalls++; throw new InvalidOperationException(); } }
+}
 public static class SnapshotDanger { public static int Number; static SnapshotDanger() { SnapshotSentinel.InitializerCalls++; Number = 73; } }
 public sealed class SnapshotCustomCollection : ICollection
 {
@@ -64,6 +81,12 @@ public static class StaticSnapshotProbe
 			Configure(new[] { "UnityEngine.CoreModule", "UnityCursorToolkit.Editor" }, 1000, 10);
 			Require(Reason(Latest()) == "no_eligible_assemblies" && Capture() == null, "non_project_assemblies_refused");
 			SnapshotValues.Number = 31; SnapshotValues.Text = "snapshot fixture value"; SnapshotValues.Items = new int[3];
+			SnapshotValues.ListValues = new List<int> { 1, 2 };
+			SnapshotValues.MapValues = new Dictionary<string, int> { { "fixture", 3 } };
+			SnapshotValues.SetValues = new HashSet<int> { 1, 2, 3 };
+			SnapshotValues.QueueValues = new Queue<int>();
+			SnapshotValues.StackValues = new Stack<int>();
+			SnapshotValues.DerivedList = new SnapshotDerivedList();
 			SnapshotValues.Custom = new SnapshotCustomCollection(); SnapshotValues.Large = new string('x', 4097);
 			string editorAssembly = typeof(SnapshotValues).Assembly.GetName().Name;
 			string runtimeAssembly = "Assembly-CSharp";
@@ -74,10 +97,27 @@ public static class StaticSnapshotProbe
 			Require(Complete(before), "complete_owned_snapshot");
 			foreach (var field in Fields(before)) Require(Read(field, "assembly").ToString() != "UnityEngine.CoreModule" && Read(field, "assembly").ToString() != "mscorlib" && Read(field, "assembly").ToString() != "UnityCursorToolkit.Editor", "source_ownership_excludes_system_engine_package");
 			string original = Fingerprint(before, "SnapshotValues", "Number");
+			var compiled = typeof(SnapshotValues).Assembly;
+			var duplicate = Assembly.Load(File.ReadAllBytes(compiled.Location));
+			Require(!ReferenceEquals(compiled, duplicate) && duplicate.ManifestModule.ModuleVersionId == compiled.ManifestModule.ModuleVersionId
+				&& string.IsNullOrEmpty(duplicate.Location), "fixture_loads_locationless_copy");
+			object afterDuplicate = Capture();
+			Require(Complete(afterDuplicate) && Fields(afterDuplicate).Count == Fields(before).Count
+				&& Fingerprint(afterDuplicate, "SnapshotValues", "Number") == original, "capture_ignores_locationless_assembly_copy");
 			Require(original == Fingerprint(Capture(), "SnapshotValues", "Number"), "unchanged_fingerprint_stable");
 			SnapshotValues.Number++; Require(original != Fingerprint(Capture(), "SnapshotValues", "Number"), "changed_fingerprint_changes");
 			Require(Fingerprint(before, "SnapshotValues", "Items") == "array-count:3", "array_count");
 			SnapshotValues.Items = new int[4]; Require(Fingerprint(Capture(), "SnapshotValues", "Items") == "array-count:4", "array_count_changes");
+			Require(Fingerprint(before, "SnapshotValues", "ListValues") == "collection-count:2"
+				&& Fingerprint(before, "SnapshotValues", "MapValues") == "collection-count:1"
+				&& Fingerprint(before, "SnapshotValues", "SetValues") == "collection-count:3"
+				&& Fingerprint(before, "SnapshotValues", "QueueValues") == "collection-count:0"
+				&& Fingerprint(before, "SnapshotValues", "StackValues") == "collection-count:0", "framework_collection_counts");
+			SnapshotValues.ListValues[0] = 9;
+			Require(Fingerprint(Capture(), "SnapshotValues", "ListValues") == "collection-count:2", "unchanged_collection_count_stable");
+			SnapshotValues.ListValues.Add(4);
+			Require(Fingerprint(Capture(), "SnapshotValues", "ListValues") == "collection-count:3", "changed_collection_count_changes");
+			Require(Unreadable(before, "SnapshotValues", "DerivedList") == "unsupported_type" && SnapshotSentinel.GetterCalls == 0, "derived_collection_getter_skipped");
 			SnapshotValues.Text = null; Require(Fingerprint(Capture(), "SnapshotValues", "Text") == "null", "null_fingerprint");
 			Require(Unreadable(before, "SnapshotDanger", "Number") == "static_initializer" && SnapshotSentinel.InitializerCalls == 0, "no_user_initializer");
 			Require(Unreadable(before, "SnapshotValues", "Custom") == "unsupported_type" && SnapshotSentinel.GetterCalls == 0, "no_user_collection_or_virtual_methods");
@@ -115,7 +155,8 @@ public static class StaticSnapshotProbe
 		{
 			object snapshot = Collector != null ? Latest() : null;
 			string reason = snapshot == null ? "none" : Reason(snapshot);
-			if (reason != "" && reason != "field_cap" && reason != "time_budget" && reason != "invalid_configuration" && reason != "reflection_unavailable" && reason != "identity_limit") reason = "unknown";
+			if (reason != "" && reason != "field_cap" && reason != "time_budget" && reason != "invalid_configuration" && reason != "reflection_unavailable"
+				&& reason != "identity_limit" && reason != "assembly_identity_changed") reason = "unknown";
 			File.AppendAllText(Evidence, "{\"callback\":\"snapshotFailure\",\"pid\":" + Pid + ",\"check\":\"" + FailedCheck + "\",\"snapshotReason\":\"" + reason + "\",\"fieldCount\":" + (snapshot == null ? 0 : Fields(snapshot).Count) + "}\n");
 		}
 		finally
@@ -141,7 +182,7 @@ public static class StaticSnapshotProbe
 		return result;
 	}
 	private static int Phase(List<ProofEvent> events) { int phase = -1; foreach (var item in events) if (item.callback == "transitionPhase") phase = item.phase; return phase; }
-	private static string Round(int phase) { return phase < 3 ? "fast" : phase < 6 ? "cap" : "mono"; }
+	private static string Round(int phase) { return phase < 3 ? "fast" : phase < 6 ? "cap" : phase < 9 ? "mono" : "off"; }
 	private static void SetPhase(int phase) { Record("{\"callback\":\"transitionPhase\",\"pid\":" + Pid + ",\"phase\":" + phase + "}"); }
 	private static object Report() { return Collector.GetProperty("LatestDiff", Flags).GetValue(null, null); }
 	private static void FindCollector()
@@ -185,15 +226,17 @@ public static class StaticSnapshotProbe
 			var entry = Entry(report, "StaticTransitionValues", name);
 			extra += ",\"" + name.ToLowerInvariant() + "Classification\":\"" + (string)Read(entry, "classification") + "\"";
 		}
+		object snapshot = Latest();
 		Record("{\"callback\":\"transitionReport\",\"pid\":" + Pid + ",\"round\":\"" + Round(phase) + "\",\"transition\":\"" + transition + "\",\"beforeTransition\":\"" + (string)Read(report, "beforeTransition")
-			+ "\",\"complete\":" + (Complete(report) ? "true" : "false") + ",\"incompleteReason\":\"" + (string)Read(report, "incompleteReason") + "\",\"fieldCount\":" + Fields(report).Count + extra + "}");
+			+ "\",\"complete\":" + (Complete(report) ? "true" : "false") + ",\"incompleteReason\":\"" + (string)Read(report, "incompleteReason")
+			+ "\",\"snapshotReason\":\"" + (snapshot == null ? "none" : Reason(snapshot)) + "\",\"fieldCount\":" + Fields(report).Count + extra + "}");
 	}
 	private static void CheckRound(List<ProofEvent> events, string round)
 	{
 		foreach (var transition in new[] { "ExitingEditMode", "EnteredPlayMode", "ExitingPlayMode", "EnteredEditMode" })
 		{
 			Require(events.Exists(x => x.callback == "transitionObserved" && x.round == round && x.transition == transition), "four_" + round + "_callbacks");
-			Require(events.Exists(x => x.callback == "transitionReport" && x.round == round && x.transition == transition), "four_" + round + "_reports");
+			Require(events.Exists(x => x.callback == "transitionReport" && x.round == round && x.transition == transition) == (round != "off"), "four_" + round + "_reports");
 		}
 	}
 	private static void PumpTransitions()
@@ -204,6 +247,18 @@ public static class StaticSnapshotProbe
 			var events = ProofEvents(); int phase = Phase(events); if (phase < 0) return;
 			if (File.Exists(Evidence + ".stop")) { if (EditorApplication.isPlaying) EditorApplication.isPlaying = false; else FinishTransitions(false); return; }
 			FindCollector();
+			if (phase == 9 || phase == 10)
+			{
+				bool entering = phase == 9;
+				string transition = entering ? "EnteredPlayMode" : "EnteredEditMode";
+				if (EditorApplication.isPlayingOrWillChangePlaymode != entering
+					|| !events.Exists(x => x.callback == "transitionObserved" && x.round == "off" && x.transition == transition)) return;
+				Require(Latest() == null && Report() == null && Capture() == null, "capture_remains_off_after_" + transition);
+				Record("{\"callback\":\"captureStayedOff\",\"pid\":" + Pid + ",\"transition\":\"" + transition + "\"}");
+				if (entering) { SetPhase(10); EditorApplication.isPlaying = false; }
+				else { CheckRound(events, "off"); FinishTransitions(true); }
+				return;
+			}
 			if (phase == 0 || phase == 3 || phase == 6)
 			{
 				if (!EditorApplication.isPlaying || !events.Exists(x => x.callback == "transitionObserved" && x.round == Round(phase) && x.transition == "EnteredPlayMode")) return;
@@ -213,7 +268,13 @@ public static class StaticSnapshotProbe
 				else
 				{
 					Require(Complete(report), "entered_complete");
-					Require((string)Read(Entry(report, "StaticTransitionValues", "Bug"), "classification") == (phase == 0 ? "carried" : "reset"), phase == 0 ? "fast_bug_carried" : "mono_reset_observed");
+					var bug = Entry(report, "StaticTransitionValues", "Bug");
+					Require((string)Read(bug, "classification") == (phase == 0 ? "carried" : "reset"), phase == 0 ? "fast_bug_carried" : "mono_reset_observed");
+					string beforeFingerprint = (string)Read(bug, "beforeFingerprint");
+					string afterFingerprint = (string)Read(bug, "afterFingerprint");
+					Require(beforeFingerprint.StartsWith("System.Int32:fnv64:", StringComparison.Ordinal)
+						&& afterFingerprint.StartsWith("System.Int32:fnv64:", StringComparison.Ordinal)
+						&& (beforeFingerprint == afterFingerprint) == (phase == 0), "native_fingerprint_pair");
 					Require((string)Read(report, "beforeTransition") == "ExitingEditMode", "before_survives_reload");
 				}
 				SetPhase(phase + 1); EditorApplication.isPlaying = false;
@@ -233,7 +294,8 @@ public static class StaticSnapshotProbe
 				else
 				{
 					Require(Complete(Report()), "mono_exit_complete");
-					Disable(); Require(Latest() == null && Report() == null && Capture() == null, "disable_clears_reports"); FinishTransitions(true);
+					Disable(); Require(Latest() == null && Report() == null && Capture() == null, "disable_clears_reports");
+					SetPhase(9); EditorApplication.isPlaying = true;
 				}
 			}
 		}
@@ -257,10 +319,13 @@ public static class StaticSnapshotProbe
 		var after = DiffSnapshot(new[] { "Carried:same", "Reset:after", "Added:new", "Unreadable:unreadable" });
 		var report = Compare(before, after, "ExitingEditMode", "EnteredPlayMode");
 		Require(Complete(report) && Fields(report).Count == 5, "diff_complete_union");
-		foreach (var pair in new[] { "Carried:carried", "Reset:reset", "Added:added", "Removed:removed", "Unreadable:unreadable" })
+		var carried = Entry(report, "DiffFixture", "Carried");
+		Require(carried.GetType().GetField("beforeFingerprint") != null && carried.GetType().GetField("afterFingerprint") != null, "diff_fingerprint_fields");
+		foreach (var pair in new[] { "Carried:carried:same:same", "Reset:reset:before:after", "Added:added::new", "Removed:removed:gone:", "Unreadable:unreadable::" })
 		{
 			var parts = pair.Split(':'); object entry = Entry(report, "DiffFixture", parts[0]);
 			Require((string)Read(entry, "classification") == parts[1], "diff_" + parts[1]);
+			Require((string)Read(entry, "beforeFingerprint") == parts[2] && (string)Read(entry, "afterFingerprint") == parts[3], "diff_fingerprints_" + parts[1]);
 		}
 		Require(Complete(Compare(before, before, "EnteredPlayMode", "ExitingPlayMode")), "diff_same_snapshot");
 		Require(!Complete(Compare(null, after, "", "ExitingEditMode")), "diff_missing_before");

@@ -65,7 +65,10 @@ namespace UnityCursorToolkit
 			if (report == null)
 				return;
 
-			EditorGUILayout.LabelField("Latest transition", ObjectNames.NicifyVariableName(report.transition));
+			string transition = Readable(report.transition);
+			if (!string.IsNullOrEmpty(report.beforeTransition))
+				transition = Readable(report.beforeTransition) + " → " + transition;
+			EditorGUILayout.LabelField(transition, EditorStyles.wordWrappedLabel);
 			if (!report.complete)
 			{
 				EditorGUILayout.HelpBox(Readable(report.incompleteReason), MessageType.Info);
@@ -77,15 +80,21 @@ namespace UnityCursorToolkit
 			{
 				EditorGUILayout.LabelField(
 					change.assembly + " / " + change.type + "." + change.field, EditorStyles.wordWrappedLabel);
-				string outcome = Readable(change.classification);
-				string reason = string.IsNullOrEmpty(change.afterUnreadableReason)
-					? change.beforeUnreadableReason : change.afterUnreadableReason;
-				EditorGUILayout.LabelField(string.IsNullOrEmpty(reason) ? outcome : outcome + " (" + Readable(reason) + ")");
+				EditorGUILayout.LabelField(Readable(change.classification));
+				EditorGUILayout.LabelField("Before: " + DescribeFingerprint(change.beforeFingerprint, change.beforeUnreadableReason), EditorStyles.wordWrappedMiniLabel);
+				EditorGUILayout.LabelField("After: " + DescribeFingerprint(change.afterFingerprint, change.afterUnreadableReason), EditorStyles.wordWrappedMiniLabel);
 			}
 			EditorGUILayout.EndScrollView();
 		}
 
 		private static string Readable(string value) => ObjectNames.NicifyVariableName(value.Replace('_', ' '));
+
+		private static string DescribeFingerprint(string fingerprint, string unreadableReason)
+		{
+			if (!string.IsNullOrEmpty(unreadableReason))
+				return Readable(unreadableReason);
+			return string.IsNullOrEmpty(fingerprint) ? "Field absent" : fingerprint;
+		}
 	}
 }
 

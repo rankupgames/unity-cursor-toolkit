@@ -4,7 +4,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Reflection;
-using System.IO;
 using UnityEditor;
 using UnityEditor.Compilation;
 using UnityCursorToolkit.MCP;
@@ -16,19 +15,22 @@ namespace UnityCursorToolkit.Core
 	internal static class StaticSnapshotter
 	{
 		private static StaticSnapshotState State => StaticSnapshotState.instance;
-		private static int maxFields => State.maxFields;
-		private static int maxScanMilliseconds => State.maxScanMilliseconds;
 		internal static int Revision { get; private set; }
 		internal static Snapshot Latest
 		{
-			get => State.latestSnapshot;
+			get
+			{
+				// Unity can deserialize a cleared inline field as an empty object after domain reload.
+				var snapshot = State.latestSnapshot;
+				return snapshot != null && (snapshot.complete || !string.IsNullOrEmpty(snapshot.skippedReason)) ? snapshot : null;
+			}
 			private set
 			{
 				State.latestSnapshot = value;
 				Revision++;
 			}
 		}
-		internal static Diff LatestDiff => State.latestDiff;
+		internal static Diff LatestDiff => string.IsNullOrEmpty(State.previousTransition) ? null : State.latestDiff;
 		internal static bool Enabled => State.enabled;
 
 		static StaticSnapshotter()
@@ -68,7 +70,7 @@ namespace UnityCursorToolkit.Core
 			DetachHooks();
 			var state = State;
 			state.enabled = false;
-			state.assemblyNames = state.assemblyVersions = Array.Empty<string>();
+			state.assemblies = Array.Empty<StaticSnapshotState.AssemblySelection>();
 			Latest = null;
 			state.latestDiff = null;
 			state.previousTransition = "";
@@ -119,17 +121,16 @@ namespace UnityCursorToolkit.Core
 			const int discoveryLimitMs = 500;
 			var timer = Stopwatch.StartNew();
 			var outputs = StaticInventoryTool.GetUserAssemblyOutputs(timer, discoveryLimitMs, out bool truncated);
-			var comparison = Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-			var selectedNames = new List<string>();
-			var selectedVersions = new List<string>();
+			var selected = new List<StaticSnapshotState.AssemblySelection>();
 			foreach (System.Reflection.Assembly assembly in AssemblyEnumerator.GetLoaded())
 			{
 				string name = assembly.GetName().Name;
-				if (allowed.Contains(name) && outputs.TryGetValue(name, out string output) && !assembly.IsDynamic
-					&& !string.IsNullOrEmpty(assembly.Location) && string.Equals(Path.GetFullPath(assembly.Location), output, comparison))
+				if (allowed.Contains(name) && outputs.TryGetValue(name, out string output)
+					&& StaticInventoryTool.MatchesCompiledOutput(assembly, output))
 				{
-					selectedNames.Add(name);
-					selectedVersions.Add(assembly.ManifestModule.ModuleVersionId.ToString());
+					selected.Add(new StaticSnapshotState.AssemblySelection {
+						name = name, outputPath = output, moduleVersion = assembly.ManifestModule.ModuleVersionId.ToString()
+					});
 				}
 			}
 			if (truncated || timer.ElapsedMilliseconds >= discoveryLimitMs)
@@ -137,15 +138,14 @@ namespace UnityCursorToolkit.Core
 				Latest = new Snapshot { skippedReason = "assembly_discovery_budget" };
 				return;
 			}
-			if (selectedNames.Count == 0)
+			if (selected.Count == 0)
 			{
 				Latest = new Snapshot { skippedReason = "no_eligible_assemblies" };
 				return;
 			}
 
 			var state = State;
-			state.assemblyNames = selectedNames.ToArray();
-			state.assemblyVersions = selectedVersions.ToArray();
+			state.assemblies = selected.ToArray();
 			state.maxFields = fields;
 			state.maxScanMilliseconds = milliseconds;
 			state.enabled = true;
@@ -171,43 +171,62 @@ namespace UnityCursorToolkit.Core
 			try
 			{
 				var state = State;
+				var selected = state.assemblies;
+				int maxFields = state.maxFields;
+				int maxMilliseconds = state.maxScanMilliseconds;
+				if (selected == null || selected.Length == 0) return Skip(result, timer, "assembly_identity_changed");
+				var resolved = new System.Reflection.Assembly[selected.Length];
 				int matched = 0;
 				foreach (System.Reflection.Assembly assembly in AssemblyEnumerator.GetLoaded())
 				{
-					if (Expired(timer)) return Skip(result, timer, "time_budget");
+					if (Expired(timer, maxMilliseconds)) return Skip(result, timer, "time_budget");
 					string name = assembly.GetName().Name;
-					int index = Array.IndexOf(state.assemblyNames, name);
-					if (index < 0 || assembly.ManifestModule.ModuleVersionId.ToString() != state.assemblyVersions[index]) continue;
-					matched++;
+					for (int index = 0; index < selected.Length; index++)
+					{
+						var selection = selected[index];
+						if (selection.name != name || !StaticInventoryTool.MatchesCompiledOutput(assembly, selection.outputPath)
+							|| assembly.ManifestModule.ModuleVersionId.ToString() != selection.moduleVersion) continue;
+						if (resolved[index] != null) return Skip(result, timer, "assembly_identity_changed");
+						resolved[index] = assembly;
+						matched++;
+						break;
+					}
+				}
+				// Prove all selected identities before reading fields.
+				if (matched != resolved.Length) return Skip(result, timer, "assembly_identity_changed");
+				for (int index = 0; index < resolved.Length; index++)
+				{
+					var assembly = resolved[index];
+					string name = selected[index].name;
+					if (Expired(timer, maxMilliseconds)) return Skip(result, timer, "time_budget");
 					// Unity reflection calls cannot be preempted; check the cooperative budget afterwards too.
 					var types = assembly.GetTypes();
-					if (Expired(timer)) return Skip(result, timer, "time_budget");
+					if (Expired(timer, maxMilliseconds)) return Skip(result, timer, "time_budget");
 					foreach (var type in types)
 					{
-						if (Expired(timer)) return Skip(result, timer, "time_budget");
+						if (Expired(timer, maxMilliseconds)) return Skip(result, timer, "time_budget");
 						var fields = type.GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
-						if (Expired(timer)) return Skip(result, timer, "time_budget");
+						if (Expired(timer, maxMilliseconds)) return Skip(result, timer, "time_budget");
 						foreach (var field in fields)
 						{
-							if (Expired(timer)) return Skip(result, timer, "time_budget");
+							if (Expired(timer, maxMilliseconds)) return Skip(result, timer, "time_budget");
 							var entry = new Entry { assembly = name, type = type.FullName ?? type.Name, field = field.Name };
 							if (entry.assembly.Length > 128 || entry.type.Length > 512 || entry.field.Length > 512) return Skip(result, timer, "identity_limit");
 							Read(field, entry);
-							if (Expired(timer)) return Skip(result, timer, "time_budget");
+							if (Expired(timer, maxMilliseconds)) return Skip(result, timer, "time_budget");
 							result.fields.Add(entry);
 							if (result.fields.Count >= maxFields) return Skip(result, timer, "field_cap");
 						}
 					}
 				}
-				if (Expired(timer)) return Skip(result, timer, "time_budget");
-				if (matched != state.assemblyNames.Length) return Skip(result, timer, "assembly_identity_changed");
+				if (Expired(timer, maxMilliseconds)) return Skip(result, timer, "time_budget");
 				result.complete = true;
 				return Finish(result, timer);
 			}
 			catch { return Skip(result, timer, "reflection_unavailable"); }
 		}
 
-		private static bool Expired(Stopwatch timer) => timer.Elapsed.TotalMilliseconds >= maxScanMilliseconds;
+		private static bool Expired(Stopwatch timer, int maxMilliseconds) => timer.Elapsed.TotalMilliseconds >= maxMilliseconds;
 
 		private static Snapshot Skip(Snapshot result, Stopwatch timer, string reason)
 		{
@@ -259,6 +278,13 @@ namespace UnityCursorToolkit.Core
 				else if (type == typeof(ulong)) bytes = BitConverter.GetBytes((ulong)value);
 				else if (type == typeof(float)) bytes = BitConverter.GetBytes((float)value);
 				else if (type == typeof(double)) bytes = BitConverter.GetBytes((double)value);
+				else if (IsFrameworkCollection(type))
+				{
+					// Exact framework types have bounded Count getters. Derived and custom collections are unreadable.
+					var count = (int)type.GetProperty("Count", BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly).GetValue(value);
+					entry.fingerprint = "collection-count:" + count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+					return;
+				}
 				else { entry.unreadableReason = "unsupported_type"; return; }
 				// Fixed FNV-1a over bounded scalar bytes; never call a value's virtual methods.
 				ulong hash = 14695981039346656037UL;
@@ -266,6 +292,14 @@ namespace UnityCursorToolkit.Core
 				entry.fingerprint = type.FullName + ":fnv64:" + hash.ToString("x16", System.Globalization.CultureInfo.InvariantCulture);
 			}
 			catch { entry.unreadableReason = "field_read_failed"; }
+		}
+
+		private static bool IsFrameworkCollection(Type type)
+		{
+			if (!type.IsGenericType) return false;
+			Type definition = type.GetGenericTypeDefinition();
+			return definition == typeof(List<>) || definition == typeof(Dictionary<,>) || definition == typeof(HashSet<>)
+				|| definition == typeof(Queue<>) || definition == typeof(Stack<>);
 		}
 
 		internal static Diff Compare(Snapshot before, Snapshot after, string beforeTransition, string transition)
@@ -304,6 +338,7 @@ namespace UnityCursorToolkit.Core
 				var identity = current ?? previous;
 				result.fields.Add(new Difference {
 					assembly = identity.assembly, type = identity.type, field = identity.field,
+					beforeFingerprint = previous?.fingerprint ?? "", afterFingerprint = current?.fingerprint ?? "",
 					beforeUnreadableReason = previous?.unreadableReason ?? "", afterUnreadableReason = current?.unreadableReason ?? "",
 					classification = !string.IsNullOrEmpty(previous?.unreadableReason) || !string.IsNullOrEmpty(current?.unreadableReason)
 						? "unreadable" : previous == null ? "added" : current == null ? "removed"
@@ -328,6 +363,7 @@ namespace UnityCursorToolkit.Core
 		internal sealed class Difference
 		{
 			public string assembly, type, field, classification;
+			public string beforeFingerprint, afterFingerprint;
 			public string beforeUnreadableReason, afterUnreadableReason;
 		}
 
