@@ -146,7 +146,7 @@ for `6000.6.4f1`. Installed-module listing alone does not prove build preflight 
 | Missing exact Editor | Empty fixture declares 6000.6.999f1; noninteractive open exits 6, naming that version | Does not prove launch/module selection for an installed version |
 | Run/build/test timeout | All three installed help pages expose timeout in seconds | Timeout cleanup and leftover processes need execution proof |
 | Test selection/reporting | Mode, filter, NUnit/JUnit, sharding, retries, failed/affected selection, coverage | No test discovery/list option is advertised by installed test help |
-| Registered headless command | Run exposes command and parses following arguments against its schema | Requires a verified Pipeline package and registered handler |
+| Registered headless command | Run exposes command and parses following arguments against its schema | Proved on 2026-11-30 with Pipeline `0.8.0-exp.1` in an owned fixture; see below |
 
 The [missing-Editor evidence](../experiments/unity-cli-baseline/captures/2026-10-08-cli-1.0.0-beta.12-windows-x64-missing-editor.json)
 records arguments, both streams, exit code, and the complete empty fixture inputs. The fixture was removed afterward.
@@ -187,7 +187,7 @@ the recorded exit and result are reported separately from those messages.
 | build-dirty-versioned.json | Exit 6 naming uncommitted changes | Dirty guard covered with semantic versioning |
 | build-versioned.json | Exit 0 with semantic versioning and allow-dirty-build | Explicit guard override covered |
 | missing-module.json | Exit 6; Editor reports unsupported Android target | Per-Editor inventory proves Android exists only on 6000.3.9f1; CLI error does not name the missing module, so resolution acceptance is partial |
-| registered-command.json | Exit 6 naming absent com.unity.pipeline | Registered CliCommand execution blocked; no install or imitation |
+| registered-command.json | Exit 6 naming absent com.unity.pipeline | Registered CliCommand execution blocked; no install or imitation. Superseded by the 2026-11-30 registered-command capture |
 | run-timeout.json / build-timeout.json | Exit 6 after about 17 s with 15-second settings | Owned Editor cleanup covered; deliberate partial Temp file retained by the fixture |
 | run-reserved-flag.json / build-reserved-flag.json | Exit 6 for forwarded quit/nographics flags | CLI-managed reserved flags must not be repeated |
 
@@ -215,7 +215,24 @@ comes from the [interruption runner](../experiments/unity-cli-baseline/capture-b
 | Interrupted output state | 36 of 222 files, 115,423,226 bytes, all a subset of the clean build; `Proof.exe` and `UnityPlayer.dll` exist; `boot.config` and managed DLLs are missing; `globalgamemanagers` and `app.info` differ in size | Partial Player output observed. `Proof.exe` alone does not prove a complete build |
 | Processes and project state | The cancellation stopped the owned process tree; unrelated Editors and Hub files stayed unchanged; `Temp/UnityLockfile` remained | This interrupted fixture retained a stale lockfile |
 
-Project-specific command parity remains unproved.
+The 2026-11-30 [registered-command capture](../experiments/unity-cli-baseline/captures/2026-11-30-cli-1.0.0-beta.12-windows-x64-registered-command.json)
+comes from the [registered-command runner](../experiments/unity-cli-baseline/capture-registered-command.js). It used a fresh, verified beta.12 binary and `6000.3.9f1` (`7a9955a4f2fa`).
+The runner checks fresh official metadata for each exact pin before it writes the fixture: `com.unity.pipeline` `0.8.0-exp.1` (published 2026-09-25, shasum `62c08c80…`),
+`com.unity.nuget.mono-cecil` `1.11.6` and `com.unity.nuget.newtonsoft-json` `3.2.2`. Each is older than seven days and has an official tarball origin.
+The owned fixture manifest holds only these pins, and UPM uses an owned cache. The resolved lock matches the 2026-10-08 install lock.
+The [proof command](../experiments/unity-cli-baseline/registered-command-fixture/Assets/Editor/RegisteredCommandProof.cs) `proof_echo` takes one integer from 0 to 1000 and returns a deterministic object.
+
+| Case | Observed result | Coverage or gap |
+| --- | --- | --- |
+| `run --command proof_echo --format json -- --value 21`, cold import | Exit 0 after 99.3 s; one JSON envelope with `result` `{completed, value: 21, doubled: 42}` | Native registered execution covered |
+| Same command, NDJSON, value 7 | Exit 0 after 43.4 s; one `result` frame; log has start and finish markers | No progress frames on stdout; `CliProgress` reports are not observable there |
+| Value 1001 | Exit 6, `COMMAND_FAILED` with the handler message through a Pipeline 400 response | Handler exceptions map to exit 6 |
+| Unregistered `proof_absent` | Exit 6, `COMMAND_FAILED`, Command Not Found with the full command inventory | The inventory includes `proof_echo` and built-in `eval`, `eval_file` and `run_script` |
+
+Each case left no owned process, and the CLI and Hub profile files stayed unchanged. Stderr was empty.
+The response echoes arguments as strings, for example `"value": "21"`; the handler received a typed integer.
+The runner compares registry metadata shasums only. It does not hash the downloaded tarballs.
+This proves the native registered mode in one disposable fixture. It does not enable Pipeline execution in the toolkit or change the strict CLI parser.
 These results do not justify replacing the existing toolkit batch launcher or adding a second test launcher.
 
 The [2026-11-30 acceptance capture](../experiments/unity-cli-baseline/captures/2026-11-30-cli-1.0.0-beta.12-windows-x64-acceptance.json)
