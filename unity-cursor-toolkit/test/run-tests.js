@@ -4878,6 +4878,43 @@ async function testProjectHandler() {
 		}
 	});
 
+	await testAsync('Open Project creates the folder workspace once and keeps one created during the check', async () => {
+		const { openOrCreateWorkspace } = require(path.join(outDir, 'project', 'welcomePanel'));
+		const folder = path.join(tmpDir, 'Race Game');
+		const workspacePath = path.join(folder, 'Race Game.code-workspace');
+		fs.mkdirSync(folder, { recursive: true });
+		const originalOpen = vscode.window.showOpenDialog;
+		const originalExecute = vscode.commands.executeCommand;
+		const originalWrite = fs.promises.writeFile;
+		const opened = [];
+		vscode.window.showOpenDialog = async () => [vscode.Uri.file(folder)];
+		vscode.commands.executeCommand = async (id, uri) => opened.push([id, uri.fsPath]);
+		try {
+			await openOrCreateWorkspace();
+			assert.deepStrictEqual(JSON.parse(fs.readFileSync(workspacePath, 'utf-8')), { folders: [{ path: '.' }], settings: {} });
+
+			fs.rmSync(workspacePath);
+			const userWorkspace = '{ "folders": [{ "path": "." }], "settings": { "editor.tabSize": 2 } }';
+			fs.promises.writeFile = async (...args) => {
+				fs.writeFileSync(workspacePath, userWorkspace);
+				return originalWrite.apply(fs.promises, args);
+			};
+			await openOrCreateWorkspace();
+			assert.strictEqual(fs.readFileSync(workspacePath, 'utf-8'), userWorkspace);
+			assert.deepStrictEqual(opened, [['vscode.openFolder', workspacePath], ['vscode.openFolder', workspacePath]]);
+
+			fs.promises.writeFile = async () => { throw Object.assign(new Error('denied'), { code: 'EACCES' }); };
+			await assert.rejects(openOrCreateWorkspace(), { code: 'EACCES' });
+			vscode.window.showOpenDialog = async () => undefined;
+			await openOrCreateWorkspace();
+			assert.strictEqual(opened.length, 2);
+		} finally {
+			fs.promises.writeFile = originalWrite;
+			vscode.window.showOpenDialog = originalOpen;
+			vscode.commands.executeCommand = originalExecute;
+		}
+	});
+
 	fs.rmSync(tmpDir, { recursive: true, force: true });
 }
 
