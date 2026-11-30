@@ -5881,8 +5881,16 @@ async function testUnityCliAdapter() {
 		assert.strictEqual(result.stderr, record.stderr);
 	});
 	const missingEditor = JSON.parse(fs.readFileSync(path.join(captures, '2026-10-08-cli-1.0.0-beta.12-windows-x64-missing-editor.json'), 'utf8'));
-	for (const [name, record, command, code, nativeCode] of [
-		['missing exact Editor', missingEditor, 'open', 'missing_editor', 'COMMAND_FAILED'],
+	const acceptance = JSON.parse(fs.readFileSync(path.join(captures, '2026-11-30-cli-1.0.0-beta.12-windows-x64-acceptance.json'), 'utf8'));
+	test('fresh CLI acceptance capture omits the host GI cache path', () => {
+		assert.ok(!acceptance.records.some(record => /^\s*Created GICache directory at [A-Z]:[\\/]/im.test(record.stderr ?? '')));
+	});
+	const accepted = name => acceptance.records.find(record => record.name === name);
+	for (const [name, record, command, code, nativeCode, editorVersion] of [
+		['missing exact Editor', missingEditor, 'open', 'missing_editor', 'COMMAND_FAILED', '6000.6.999f1'],
+		['missing exact Editor with architecture', accepted('missing exact Editor'), 'run', 'missing_editor', 'COMMAND_FAILED', '6000.6.4f1'],
+		['iOS native build refusal', accepted('missing module native target'), 'build', 'operation_failed', 'COMMAND_FAILED'],
+		['iOS execute-method module failure framing', accepted('missing module execute method'), 'build', 'invalid_output', undefined],
 		['compiler failure stays generic', proof('run-cached-framework-incompatible'), 'run', 'operation_failed', 'COMMAND_FAILED'],
 		['failing test', proof('edit-fail'), 'test', 'tests_failed', 'TESTS_FAILED'],
 		['CLI test deadline', proof('test-timeout'), 'test', 'timed_out', 'TEST_TIMED_OUT'],
@@ -5899,7 +5907,7 @@ async function testUnityCliAdapter() {
 			assert.strictEqual(result.exitCode, record.exitCode);
 			assert.ok(!result.error.outputExcerpt || result.error.outputExcerpt.length <= 500);
 			assert.strictEqual('data' in result, false);
-			if (code === 'missing_editor') { assert.strictEqual(result.error.editorVersion, '6000.6.999f1'); }
+			assert.strictEqual(result.error.editorVersion, editorVersion);
 		});
 	}
 	await testAsync('CLI rejects truncated, trailing and contradictory JSON instead of partial success', async () => {

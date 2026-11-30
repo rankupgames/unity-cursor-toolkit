@@ -122,7 +122,7 @@ function parseOutput(output: UnityCliOutput, command: string, truncated: boolean
 	if (!result.ok) {
 		result.error.nativeCode = native.code;
 		// This local diagnosis uses the recorded message; the CLI still reports COMMAND_FAILED.
-		const missingEditor = native.code === 'COMMAND_FAILED' && /^Editor ([^\s]+) is not installed\. /.exec(native.message);
+		const missingEditor = native.code === 'COMMAND_FAILED' && /^Editor ([^\s]+)(?: \([^)]+\))? is not installed\. /.exec(native.message);
 		if (missingEditor) {
 			result.error.code = 'missing_editor';
 			result.error.editorVersion = missingEditor[1];

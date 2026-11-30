@@ -5,7 +5,7 @@ const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 const os = require('os');
 const pin = '1.0.0-beta.12';
-const releaseNotes = 'https://docs.unity.com/en-us/unity-cli/release-notes';
+const releaseNotes = 'https://docs.unity.com/en-us/unity-cli/release-notes/2026.md';
 const cdn = 'https://public-cdn.cloud.unity3d.com/hub/prod/cli/';
 const digest = value => crypto.createHash('sha256').update(value).digest('hex');
 async function response(url, method = 'GET', timeout = 20000) {
@@ -32,8 +32,8 @@ function signature(binary) {
 async function installFresh() {
     if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('fresh_capture_requires_windows_x64');
     const notesResponse = await response(releaseNotes);
-    const notes = (await notesResponse.text()).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
-    const availableVersions = [...notes.matchAll(/(January|February|March|April|May|June|July|August|September|October|November|December) (\d{1,2}), (\d{4})\s+(1\.0\.0-beta\.\d+)/g)].map(m => ({ version: m[4], date: new Date(m[1] + ' ' + m[2] + ', ' + m[3] + ' UTC').toISOString().slice(0, 10) })).filter((item, index, all) => all.findIndex(candidate => candidate.version === item.version) === index);
+    const notes = await notesResponse.text();
+    const availableVersions = [...notes.matchAll(/\*\*Version:\*\* \[(1\.0\.0-beta\.\d+)\]\([^)]*\), \*\*Release date:\*\* (January|February|March|April|May|June|July|August|September|October|November|December) (\d{1,2}), (\d{4})/g)].map(m => ({ version: m[1], date: new Date(m[2] + ' ' + m[3] + ', ' + m[4] + ' UTC').toISOString().slice(0, 10) })).filter((item, index, all) => all.findIndex(candidate => candidate.version === item.version) === index);
     const selected = availableVersions.find(item => item.version === pin);
     if (!selected) throw new Error('official_release_date_missing');
     const releaseDate = { checkedAt: new Date().toISOString(), serverDate: notesResponse.headers.get('date') };
@@ -155,4 +155,5 @@ fs.writeFileSync(destination, JSON.stringify(capture, null, 2) + '\n', { flag: '
 console.log(JSON.stringify(records.map(({ args, exitCode, durationMs, error }) => ({ args, exitCode, durationMs, error }))));
 } finally { if (installed) removeFresh(installed.directory); }
 }
-main().catch(error => { console.error(error.message && /^[A-Za-z0-9_ ]+$/.test(error.message) ? error.message : 'capture_failed'); process.exitCode = 1; });
+module.exports = { installFresh, removeFresh, userState };
+if (require.main === module) main().catch(error => { console.error(error.message && /^[A-Za-z0-9_ ]+$/.test(error.message) ? error.message : 'capture_failed'); process.exitCode = 1; });

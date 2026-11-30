@@ -208,6 +208,24 @@ Version JSON/NDJSON worked as recorded above. Automation must not use those vers
 Partial Player output under a real interrupted build and project-specific command parity remain unproved.
 These results do not justify replacing the existing toolkit batch launcher or adding a second test launcher.
 
+The [2026-11-30 acceptance capture](../experiments/unity-cli-baseline/captures/2026-11-30-cli-1.0.0-beta.12-windows-x64-acceptance.json)
+comes from the [acceptance runner](../experiments/unity-cli-baseline/capture-acceptance.js). It used a fresh, verified, isolated binary with the same SHA-256, size and signature as on October 9.
+The release-notes index now links to a [2026 page](https://docs.unity.com/en-us/unity-cli/release-notes/2026.md). That page still dates beta.12 to September 30, 2026.
+Installed Editors were `6000.3.9f1` (iOS installed), `6000.3.28f1` (iOS available, not installed), `6000.6.9f1` and `7000.0.0a16`. Unity 7 was not used.
+The runner checks for any owned Editor process every 500 ms and fails if an owned Editor remains. No owned Editor remained.
+The root, open, build, run, test and module-list help output is byte-identical to the October 8 capture.
+
+| Case | Observed result | Coverage or gap |
+| --- | --- | --- |
+| Invalid command and option | Exit 2, INVALID_COMMAND_ARGS | Same as October 8 |
+| `run` on a project that declares absent `6000.6.4f1` | Exit 6, COMMAND_FAILED; the message names `6000.6.4f1 (x86_64)`; no Unity.exe started | No substitution, although `6000.6.9f1` is installed |
+| `run` on `6000.3.28f1` | Exit 0; only that Editor started; CLI_PROOF_RUNTIME 6000.3.28f1 | Exact selection among three installed 6000.x Editors |
+| Filtered failing EditMode test | Exit 8, TESTS_FAILED; NUnit one failed of one | Same exit code on a second Editor line |
+| `build --target iOS` without a method or profile | Exit 2, COMMAND_FAILED; desktop-target refusal; no Editor started | Same outcome as the October 9 Android case |
+| `build --target iOS --execute-method` | Exit 6; only `6000.3.28f1` started; the log reports unsupported build target | No alternate launch of `6000.3.9f1`; the CLI error does not name the missing module |
+
+The `test` command rejects `--log-file` with exit 2. Exit codes 1, 3, 4, 7 and 143 remain documented only. Exit 130 remains observed only on October 8.
+
 ### Adapter failure matrix
 
 The extension's diagnostic backend uses the recorded `1.0.0-beta.12` pin.
@@ -222,7 +240,7 @@ closed. Native codes and raw exit/signal values remain in the typed result.
 | Windows shell wrapper | unsupported_binary; no CLI process | Select unity.exe; no shell fallback |
 | Different version | version_mismatch; found/expected retained | Select the pinned binary; diagnostic warning, no automatic upgrade |
 | Invalid arguments | invalid_arguments / INVALID_COMMAND_ARGS, exit 2 | Use the pinned help; captured test-list and baseline failures |
-| Exact Editor absent | missing_editor / COMMAND_FAILED, exit 6 | Install the declared version and required modules; captured 6000.6.999f1 message, no substitution |
+| Exact Editor absent | missing_editor / COMMAND_FAILED, exit 6 | Install the declared version and required modules; captured 6000.6.999f1 and 6000.6.4f1 (x86_64) messages, no substitution |
 | Compiler failure | operation_failed / COMMAND_FAILED, exit 6 | Inspect the Editor log; captured framework ambiguity remains generic |
 | Failing tests | tests_failed / TESTS_FAILED, exit 8 | Inspect the NUnit results; captured deliberate failure |
 | CLI test timeout | timed_out / TEST_TIMED_OUT, exit 6 | Inspect incomplete results before retrying; captured timeout |
@@ -234,7 +252,7 @@ closed. Native codes and raw exit/signal values remain in the typed result.
 | Spawn failure | spawn_failed | Check executable permissions and environment; controlled failure test |
 | Non-specific CLI failure | operation_failed; native code and exit retained | Inspect source diagnostics; no invented native subtype |
 | Undocumented exit code | unknown_exit; native code, exit and streams retained | Inspect the pinned CLI output; recorded generic envelope with an injected unknown numeric exit protects this boundary |
-| Missing module / build failure | invalid_output for current mixed capture; no module-specific native code | Android absence is demonstrated in the Editor log/inventory, not a CLI module preflight; specific classification pending |
+| Missing module / build failure | invalid_output for mixed captures; operation_failed for the exit 2 iOS refusal; no module-specific native code | Android and iOS absence is demonstrated in the Editor log/inventory, not a CLI module preflight; specific classification pending |
 | Authentication, ambiguous installed Editors, locked project | Capture and specific classification pending | Do not infer these from generic COMMAND_FAILED; RUG-549 acceptance remains partial |
 
 Streams are bounded to 1,048,576 characters each. Windows cancellation invokes
@@ -699,6 +717,7 @@ No composition proxy or backend fallback was added. Current safety metadata and 
 - https://docs.unity.com/en-us/unity-cli/use-unity-cli
 - https://docs.unity.com/en-us/unity-cli/unity-cli-reference
 - https://docs.unity.com/en-us/unity-cli/release-notes
+- https://docs.unity.com/en-us/unity-cli/release-notes/2026.md
 - https://docs.unity.com/en-us/hub/cli-overview
 - https://docs.unity.com/en-us/hub/hub-cli-reference
 
