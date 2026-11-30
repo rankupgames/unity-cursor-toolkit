@@ -1,14 +1,18 @@
 'use strict';
 const assert = require('assert'), Module = require('module');
 const originalLoad = Module._load, commands = new Map(), output = [], progress = [], warnings = [];
-let choices = [], cancel, disposed = false;
+let choices = [], cancel, disposed = false, beforeProgress;
 const nextChoice = token => { const choice = choices.shift(); return typeof choice === 'function' ? choice(token) : choice; };
 class CancellationTokenSource { constructor() { const listeners = []; this.token = { isCancellationRequested: false, onCancellationRequested: run => { listeners.push(run); return { dispose() {} }; } }; this.cancel = () => { if (!this.token.isCancellationRequested) { this.token.isCancellationRequested = true; listeners.forEach(run => run()); } }; } dispose() {} }
 const vscode = { CancellationTokenSource, ProgressLocation: { Notification: 15 }, window: {
  createOutputChannel: () => ({ show() {}, appendLine: text => output.push(text), dispose: () => { disposed = true; } }),
  showQuickPick: async (_items, _options, token) => nextChoice(token), showInputBox: async (_options, token) => nextChoice(token),
  showWarningMessage: async text => { warnings.push(text); },
- withProgress: async (_options, run) => run({ report: value => progress.push(value.message) }, { onCancellationRequested: callback => { cancel = callback; return { dispose() {} }; } })
+ withProgress: async (_options, run) => {
+  const token = { isCancellationRequested: false, onCancellationRequested: callback => { cancel = callback; return { dispose() {} }; } };
+  const gate = beforeProgress; beforeProgress = undefined; if (gate) { gate(token); }
+  return run({ report: value => progress.push(value.message) }, token);
+ }
 } };
 Module._load = (name, ...rest) => name === 'vscode' ? vscode : originalLoad.call(Module, name, ...rest);
 const { UnityTestCommands } = require('../out/mcp/unityTestCommands');
@@ -65,6 +69,20 @@ async function main() {
     assert.deepStrictEqual(choices, []);
    } finally { ui.dispose(); }
   }
+ });
+ await test('progress callback skips the backend after notification cancellation or module shutdown', async () => {
+  let executed = 0, stopping;
+  const ui = new UnityTestCommands({ registerCommand: (name, run) => commands.set(name, run) }, { execute: async () => { executed++; return result; } }, () => undefined);
+  const args = { mode: 'EditMode', backend: 'bridge', filter: {} };
+  try {
+   beforeProgress = token => { token.isCancellationRequested = true; };
+   await commands.get('unity-cursor-toolkit.tests.run')(args);
+   assert.equal(executed, 0);
+   beforeProgress = () => { stopping = ui.stop(); };
+   await commands.get('unity-cursor-toolkit.tests.list')(args);
+   await stopping;
+   assert.equal(executed, 0);
+  } finally { ui.dispose(); }
  });
  await test('interactive selection pins the linked project and refuses a relink before execution', async () => {
   const requests = []; let linked = 'G:/Projects/Before';
