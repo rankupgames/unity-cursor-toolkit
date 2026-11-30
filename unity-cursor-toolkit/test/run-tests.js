@@ -4310,7 +4310,8 @@ async function testFolderTemplates() {
 		folders: vscode.workspace.workspaceFolders,
 		quickPick: vscode.window.showQuickPick,
 		folderPick: vscode.window.showWorkspaceFolderPick,
-		warning: vscode.window.showWarningMessage
+		warning: vscode.window.showWarningMessage,
+		error: vscode.window.showErrorMessage
 	};
 	const folder = name => {
 		const root = path.join(tmpDir, name);
@@ -4319,7 +4320,7 @@ async function testFolderTemplates() {
 	};
 	const generated = root => fs.existsSync(path.join(root, 'Assets', 'Scripts'));
 	const run = async ({ folders, linked, template = 'Standard', pickFolder, onTemplatePick }) => {
-		const prompts = [], warnings = [];
+		const prompts = [], warnings = [], errors = [];
 		vscode.workspace.workspaceFolders = folders;
 		vscode.window.showWorkspaceFolderPick = async () => { prompts.push('folder'); return pickFolder; };
 		vscode.window.showQuickPick = async items => {
@@ -4328,8 +4329,9 @@ async function testFolderTemplates() {
 			return items.find(item => item.label === template);
 		};
 		vscode.window.showWarningMessage = async message => { warnings.push(message); };
+		vscode.window.showErrorMessage = async message => { errors.push(message); };
 		await pickAndGenerateTemplate(() => linked.current);
-		return { prompts, warnings };
+		return { prompts, warnings, errors };
 	};
 
 	try {
@@ -4367,24 +4369,62 @@ async function testFolderTemplates() {
 			assert.ok(!generated(second.uri.fsPath));
 		});
 
-		await testAsync('folder structure refuses a project relink while its prompt is open', async () => {
+		await testAsync('folder structure refuses a project relink before writing folders', async () => {
 			const before = folder('relink-before'), after = folder('relink-after');
 			const linked = { current: before.uri.fsPath };
 			const relinked = await run({ folders: [before, after], linked, onTemplatePick: () => { linked.current = after.uri.fsPath; } });
 			const unlinked = { current: undefined };
 			const newlyLinked = await run({ folders: [before, after], linked: unlinked, pickFolder: before, onTemplatePick: () => { unlinked.current = after.uri.fsPath; } });
-			assert.deepStrictEqual([...relinked.warnings, ...newlyLinked.warnings], [
-				'Linked Unity project changed. Run Generate Folder Structure again.',
-				'Linked Unity project changed. Run Generate Folder Structure again.'
-			]);
+			const originalStat = fs.promises.stat;
+			linked.current = before.uri.fsPath;
+			fs.promises.stat = async (file, ...args) => {
+				if (file === path.join(before.uri.fsPath, 'Assets')) linked.current = after.uri.fsPath;
+				return originalStat(file, ...args);
+			};
+			let relinkedDuringCheck;
+			try {
+				relinkedDuringCheck = await run({ folders: [before, after], linked });
+			} finally {
+				fs.promises.stat = originalStat;
+			}
+			assert.deepStrictEqual([...relinked.warnings, ...newlyLinked.warnings, ...relinkedDuringCheck.warnings],
+				Array(3).fill('Linked Unity project changed. Run Generate Folder Structure again.'));
 			assert.ok(!generated(before.uri.fsPath));
 			assert.ok(!generated(after.uri.fsPath));
+		});
+
+		await testAsync('folder structure reports file conflicts before creating any folder', async () => {
+			const only = folder('conflict');
+			const root = only.uri.fsPath;
+			fs.mkdirSync(path.join(root, 'Assets', 'Audio'), { recursive: true });
+			fs.writeFileSync(path.join(root, 'Assets', 'Scripts'), 'file');
+			fs.writeFileSync(path.join(root, 'Assets', 'Audio', 'SFX'), 'file');
+			fs.writeFileSync(path.join(root, 'Assets', 'Plugins'), 'file');
+			const { errors } = await run({ folders: [only], linked: {} });
+			assert.deepStrictEqual(errors, ['Cannot generate the Standard template. Files block '
+				+ 'Assets/Scripts, Assets/Audio/SFX, Assets/Plugins. Move or rename the files, then run Generate Folder Structure again.']);
+			assert.deepStrictEqual(fs.readdirSync(path.join(root, 'Assets')).sort(), ['Audio', 'Plugins', 'Scripts']);
+			assert.deepStrictEqual(fs.readdirSync(path.join(root, 'Assets', 'Audio')), ['SFX']);
+
+			fs.rmSync(path.join(root, 'Assets'), { recursive: true });
+			fs.mkdirSync(path.join(root, 'Assets', 'Scripts'), { recursive: true });
+			const infos = [];
+			const originalInfo = vscode.window.showInformationMessage;
+			vscode.window.showInformationMessage = async message => { infos.push(message); };
+			try {
+				assert.deepStrictEqual((await run({ folders: [only], linked: {} })).errors, []);
+			} finally {
+				vscode.window.showInformationMessage = originalInfo;
+			}
+			assert.deepStrictEqual(infos, ['Generated Standard template: 13 folders created.']);
+			assert.ok(fs.statSync(path.join(root, 'Assets', 'Audio', 'SFX')).isDirectory());
 		});
 	} finally {
 		vscode.workspace.workspaceFolders = original.folders;
 		vscode.window.showQuickPick = original.quickPick;
 		vscode.window.showWorkspaceFolderPick = original.folderPick;
 		vscode.window.showWarningMessage = original.warning;
+		vscode.window.showErrorMessage = original.error;
 		fs.rmSync(tmpDir, { recursive: true, force: true });
 	}
 }
