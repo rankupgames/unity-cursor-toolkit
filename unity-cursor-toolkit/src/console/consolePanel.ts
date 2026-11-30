@@ -13,6 +13,7 @@ import type { ConsoleEntry } from '../core/types';
 
 const STACK_SOURCE_LOCATION = /\(at (Assets[\\/][^:\r\n]+):(\d+)\)/g;
 const COMPILER_SOURCE_LOCATION = /^(Assets[\\/][^\r\n]+?)\((\d+),\d+\)(?=\s*:)/gm;
+const PROJECT_SOURCE_PATH = /Assets[\\/]/;
 
 export type UnityProfilerSnapshotProvider = () => Promise<string | null>;
 export type LinkedProjectPathProvider = () => string | undefined;
@@ -100,29 +101,15 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 			''
 		];
 
-		if (errors.length > 0) {
-			lines.push(`### Errors (${errors.length})`);
-			for (const e of errors) {
-				lines.push(`[ERROR] ${e.message}`);
-				if (e.stackTrace) {
-					const traceLines = e.stackTrace.split('\n').filter((l) => l.includes('Assets/'));
-					for (const tl of traceLines) {
-						lines.push(`  -> ${tl.trim()}`);
-					}
-				}
+		for (const [title, label, section] of [['Errors', 'ERROR', errors], ['Warnings', 'WARN', warnings]] as const) {
+			if (section.length === 0) {
+				continue;
 			}
-			lines.push('');
-		}
-
-		if (warnings.length > 0) {
-			lines.push(`### Warnings (${warnings.length})`);
-			for (const w of warnings) {
-				lines.push(`[WARN] ${w.message}`);
-				if (w.stackTrace) {
-					const traceLines = w.stackTrace.split('\n').filter((l) => l.includes('Assets/'));
-					for (const tl of traceLines) {
-						lines.push(`  -> ${tl.trim()}`);
-					}
+			lines.push(`### ${title} (${section.length})`);
+			for (const entry of section) {
+				lines.push(`[${label}] ${entry.message}`);
+				for (const traceLine of entry.stackTrace.split('\n').filter((l) => PROJECT_SOURCE_PATH.test(l))) {
+					lines.push(`  -> ${traceLine.trim()}`);
 				}
 			}
 			lines.push('');

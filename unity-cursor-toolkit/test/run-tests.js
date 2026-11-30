@@ -4825,6 +4825,25 @@ async function testConsolePanelLogic() {
 		vscode.env.clipboard.writeText = origWrite;
 	});
 
+	await testAsync('snapshot lists asserts as errors and keeps Windows Assets\\ stack lines', async () => {
+		const localEmitter = new MockEventEmitter();
+		const localPanel = new ConsolePanelProvider(new ConsoleBridge({ onMessage: localEmitter.event }));
+		localEmitter.fire({ command: 'consoleEntry', payload: { command: 'consoleEntry', type: 'Assert', message: 'Health must be positive', stackTrace: 'UnityEngine.Debug:Assert (bool)\nPlayer:Hit () (at Assets\\Scripts\\Player.cs:12)', timestamp: '2026-01-01T12:00:00Z' } });
+		localEmitter.fire({ command: 'consoleEntry', payload: { command: 'consoleEntry', type: 'Warning', message: 'Slow frame', stackTrace: 'UnityEngine.Debug:LogWarning (object)\nFrame:Tick () (at Assets\\Scripts\\Frame.cs:7)', timestamp: '2026-01-01T12:00:01Z' } });
+		let clipboardContent = '';
+		const origWrite = vscode.env.clipboard.writeText;
+		vscode.env.clipboard.writeText = async (text) => { clipboardContent = text; };
+		try {
+			await localPanel.snapshot();
+		} finally {
+			vscode.env.clipboard.writeText = origWrite;
+		}
+		const [errorSection, warningSection] = clipboardContent.split('### Warnings');
+		assert.ok(errorSection.includes('### Errors (1)\n[ERROR] Health must be positive\n  -> Player:Hit () (at Assets\\Scripts\\Player.cs:12)\n'));
+		assert.ok(warningSection.startsWith(' (1)\n[WARN] Slow frame\n  -> Frame:Tick () (at Assets\\Scripts\\Frame.cs:7)\n'));
+		assert.ok(!clipboardContent.includes('UnityEngine.Debug'));
+	});
+
 	await testAsync('clear resets entries (verified via snapshot)', async () => {
 		let beforeClear = '';
 		const origWrite = vscode.env.clipboard.writeText;
