@@ -33,6 +33,7 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 	private readonly unityProfilerSnapshotProvider: UnityProfilerSnapshotProvider | undefined;
 	private readonly linkedProjectPathProvider: LinkedProjectPathProvider | undefined;
 	private currentView: vscode.WebviewView | undefined;
+	private readonly viewSubscriptions: vscode.Disposable[] = [];
 	private disposables: vscode.Disposable[] = [];
 
 	constructor(bridge: ConsoleBridge, unityProfilerSnapshotProvider?: UnityProfilerSnapshotProvider, linkedProjectPathProvider?: LinkedProjectPathProvider) {
@@ -55,17 +56,34 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 		_context: vscode.WebviewViewResolveContext,
 		_token: vscode.CancellationToken
 	): void {
+		this.releaseView();
 		this.currentView = webviewView;
 		webviewView.webview.options = { enableScripts: true };
 		webviewView.webview.html = this.getHtml(webviewView.webview);
 
-		this.disposables.push(
+		this.viewSubscriptions.push(
 			webviewView.webview.onDidReceiveMessage((message: ConsoleWebviewMessage) => {
+				if (this.currentView !== webviewView) {
+					return;
+				}
 				this.handleWebviewMessage(message).catch((error: unknown) => {
 					console.warn(`[ConsolePanel] Failed to handle webview message: ${error instanceof Error ? error.message : String(error)}`);
 				});
+			}),
+			webviewView.onDidDispose(() => {
+				if (this.currentView === webviewView) {
+					this.releaseView();
+				}
 			})
 		);
+	}
+
+	/** Stop posting to the current view and drop its subscriptions. */
+	private releaseView(): void {
+		this.currentView = undefined;
+		for (const subscription of this.viewSubscriptions.splice(0)) {
+			subscription.dispose();
+		}
 	}
 
 	public clear(): void {
@@ -154,6 +172,7 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 	}
 
 	public dispose(): void {
+		this.releaseView();
 		for (const d of this.disposables) {
 			d.dispose();
 		}

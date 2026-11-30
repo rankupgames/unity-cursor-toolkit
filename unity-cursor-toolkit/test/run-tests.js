@@ -5202,6 +5202,59 @@ async function testConsolePanelLogic() {
 		assert.deepStrictEqual(copyVisible('log'), ['Log entry']);
 	});
 
+	await testAsync('webview view lifetime releases closed views and protects replacements', async () => {
+		const localEmitter = new MockEventEmitter();
+		const localBridge = new ConsoleBridge({ onMessage: localEmitter.event });
+		const localPanel = new ConsolePanelProvider(localBridge);
+		const createView = () => {
+			const listeners = { message: new Set(), dispose: new Set() };
+			const on = kind => fn => { listeners[kind].add(fn); return { dispose: () => listeners[kind].delete(fn) }; };
+			const view = {
+				posted: [],
+				listeners,
+				webview: { cspSource: 'vscode-webview:', postMessage: async message => { view.posted.push(message.type); return true; }, onDidReceiveMessage: on('message') },
+				onDidDispose: on('dispose'),
+				send: message => [...listeners.message].forEach(fn => fn(message)),
+				close: () => [...listeners.dispose].forEach(fn => fn())
+			};
+			return view;
+		};
+		const log = message => localEmitter.fire({ command: 'consoleEntry', payload: { command: 'consoleEntry', type: 'Log', message, stackTrace: '', timestamp: '2026-01-01T12:00:00Z' } });
+		const settle = () => new Promise(resolve => setImmediate(resolve));
+		try {
+			const first = createView();
+			localPanel.resolveWebviewView(first);
+			log('one');
+			first.close();
+			log('two');
+			assert.deepStrictEqual(first.posted, ['entry']);
+			assert.deepStrictEqual([first.listeners.message.size, first.listeners.dispose.size], [0, 0]);
+
+			const second = createView();
+			localPanel.resolveWebviewView(second);
+			second.send({ type: 'ready' });
+			await settle();
+			const third = createView();
+			localPanel.resolveWebviewView(third);
+			second.send({ type: 'clear' });
+			second.close();
+			await settle();
+			log('three');
+			third.send({ type: 'ready' });
+			await settle();
+			assert.deepStrictEqual(second.posted, ['bulk']);
+			assert.deepStrictEqual([second.listeners.message.size, second.listeners.dispose.size], [0, 0]);
+			assert.deepStrictEqual(third.posted, ['entry', 'bulk']);
+			assert.strictEqual(localBridge.getEntries().length, 3);
+
+			localPanel.dispose();
+			assert.deepStrictEqual([third.listeners.message.size, third.listeners.dispose.size], [0, 0]);
+		} finally {
+			localPanel.dispose();
+			localBridge.dispose();
+		}
+	});
+
 	await testAsync('webview clear clears bridge entries', async () => {
 		const localEmitter = new MockEventEmitter();
 		const localBridge = new ConsoleBridge({ onMessage: localEmitter.event });
