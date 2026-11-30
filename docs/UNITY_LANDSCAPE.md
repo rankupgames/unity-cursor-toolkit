@@ -205,7 +205,17 @@ Installed output behavior needs per-command handling. Test JSON returned valid r
 The long PlayMode NDJSON run emitted no stdout result frames; its logs streamed to stderr, with NUnit XML and exit 0 carrying the result. Build JSON emitted progress records,
 Editor text, then a formatted JSON result on stdout, so the complete stream was not one JSON document.
 Version JSON/NDJSON worked as recorded above. Automation must not use those version examples as a universal parser contract.
-Partial Player output under a real interrupted build and project-specific command parity remain unproved.
+The October build-timeout case stopped the Editor before BuildPipeline output. The 2026-11-30 [build interruption capture](../experiments/unity-cli-baseline/captures/2026-11-30-cli-1.0.0-beta.12-windows-x64-build-interruption.json)
+comes from the [interruption runner](../experiments/unity-cli-baseline/capture-build-interruption.js). It used a fresh, verified beta.12 binary, `6000.3.28f1`, two fresh owned projects and two fresh output directories.
+
+| Case | Observed result | Coverage or gap |
+| --- | --- | --- |
+| Clean Windows development build | Exit 0 after 31.5 s; 222 files, 145,756,743 bytes; log reports `Build Finished, Result: Success.` | Real BuildPipeline output covered. The stdout ends with a success envelope after 226,266 characters of progress and Editor text, so the adapter returns `invalid_output` |
+| Cancel at the first output entry after `BuildPlayer: start building target` | Adapter returns `cancelled` at 16.1 s; CLI exit 1 from the owned tree termination; no envelope; no build result in the log | Real cancellation during BuildPipeline covered; the Editor did not write a result |
+| Interrupted output state | 36 of 222 files, 115,423,226 bytes, all a subset of the clean build; `Proof.exe` and `UnityPlayer.dll` exist; `boot.config` and managed DLLs are missing; `globalgamemanagers` and `app.info` differ in size | Partial Player output observed. `Proof.exe` alone does not prove a complete build |
+| Processes and project state | The cancellation stopped the owned process tree; unrelated Editors and Hub files stayed unchanged; `Temp/UnityLockfile` remained | This interrupted fixture retained a stale lockfile |
+
+Project-specific command parity remains unproved.
 These results do not justify replacing the existing toolkit batch launcher or adding a second test launcher.
 
 The [2026-11-30 acceptance capture](../experiments/unity-cli-baseline/captures/2026-11-30-cli-1.0.0-beta.12-windows-x64-acceptance.json)

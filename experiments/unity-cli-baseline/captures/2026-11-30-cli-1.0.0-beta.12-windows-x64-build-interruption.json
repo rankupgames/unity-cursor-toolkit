@@ -1,0 +1,288 @@
+{
+  "capturedAt": "2026-11-30T06:23:13.720Z",
+  "cliVersion": "1.0.0-beta.12",
+  "platform": "windows-x64",
+  "binarySha256": "3010efdd511df0ca631ba3d51e720afd0cfb19d6446bbf6fd38db39d78cfef6d",
+  "release": {
+    "date": "2026-09-30",
+    "source": "https://docs.unity.com/en-us/unity-cli/release-notes/2026.md",
+    "installTimeAgeVerified": true,
+    "releaseDate": {
+      "checkedAt": "2026-11-30T06:22:19.727Z",
+      "serverDate": "Sun, 29 Nov 2026 17:24:04 GMT",
+      "ageSeconds": 5246644
+    },
+    "availableVersions": [
+      {
+        "version": "1.0.0-beta.17",
+        "date": "2026-11-05"
+      },
+      {
+        "version": "1.0.0-beta.16",
+        "date": "2026-11-03"
+      },
+      {
+        "version": "1.0.0-beta.15",
+        "date": "2026-10-29"
+      },
+      {
+        "version": "1.0.0-beta.14",
+        "date": "2026-10-21"
+      },
+      {
+        "version": "1.0.0-beta.13",
+        "date": "2026-10-07"
+      },
+      {
+        "version": "1.0.0-beta.12",
+        "date": "2026-09-30"
+      },
+      {
+        "version": "1.0.0-beta.11",
+        "date": "2026-09-22"
+      },
+      {
+        "version": "1.0.0-beta.10",
+        "date": "2026-09-14"
+      },
+      {
+        "version": "1.0.0-beta.9",
+        "date": "2026-09-08"
+      },
+      {
+        "version": "1.0.0-beta.8",
+        "date": "2026-09-02"
+      },
+      {
+        "version": "1.0.0-beta.6",
+        "date": "2026-08-21"
+      },
+      {
+        "version": "1.0.0-beta.5",
+        "date": "2026-08-13"
+      },
+      {
+        "version": "1.0.0-beta.4",
+        "date": "2026-08-12"
+      },
+      {
+        "version": "1.0.0-beta.3",
+        "date": "2026-07-23"
+      },
+      {
+        "version": "1.0.0-beta.2",
+        "date": "2026-07-16"
+      },
+      {
+        "version": "1.0.0-beta.1",
+        "date": "2026-06-30"
+      }
+    ],
+    "installation": {
+      "method": "isolated official standalone binary; no installer, PATH or receipt changes",
+      "installedAt": "2026-11-30T06:22:21.431Z",
+      "manifestUrl": "https://public-cdn.cloud.unity3d.com/hub/prod/cli/1.0.0-beta.12/latest.json",
+      "manifestSha256": "ee9392fd100a5296f6c7b1c6d8ed4a945f4a4b3af7c98dba3e7b1f9ee1dd89c8",
+      "binaryUrl": "https://public-cdn.cloud.unity3d.com/hub/prod/cli/1.0.0-beta.12/unity-windows-x64.exe",
+      "binarySize": 27873200,
+      "binarySha256": "3010efdd511df0ca631ba3d51e720afd0cfb19d6446bbf6fd38db39d78cfef6d",
+      "age": {
+        "checkedAt": "2026-11-30T06:22:19.959Z",
+        "lastModified": "Thu, 01 Oct 2026 11:32:40 GMT",
+        "serverDate": "Mon, 30 Nov 2026 06:22:22 GMT",
+        "ageSeconds": 5165379.959000111
+      },
+      "downloadAge": {
+        "checkedAt": "2026-11-30T06:22:20.033Z",
+        "lastModified": "Thu, 01 Oct 2026 11:32:40 GMT",
+        "serverDate": "Mon, 30 Nov 2026 06:22:22 GMT",
+        "ageSeconds": 5165380.032999992
+      },
+      "signature": {
+        "status": "Valid",
+        "subject": "CN=Unity Technologies SF, O=Unity Technologies SF, L=San Francisco, S=California, C=US, SERIALNUMBER=3183233, OID.2.5.4.15=Private Organization, OID.1.3.6.1.4.1.311.60.2.1.2=California, OID.1.3.6.1.4.1.311.60.2.1.3=US"
+      }
+    }
+  },
+  "preconditions": {
+    "selectedEditor": "6000.3.28f1",
+    "architecture": "x86_64",
+    "windowsStandaloneSupport": "bundled",
+    "projectManifestRegistry": "unreachable loopback; built-in modules only",
+    "probe": "generated owned BuildProbe.Build saves a default scene, then calls BuildPipeline.BuildPlayer with BuildOptions.Development; no artificial delay",
+    "cancellation": "UnityCliAdapter AbortSignal; taskkill /T /F of the owned CLI tree"
+  },
+  "redactions": [
+    "repository, user, temp and owned project roots",
+    "selected Editor root",
+    "isolated CLI directory",
+    "OS-user/host identifiers",
+    "credential/identity log lines",
+    "stdout stored as length and final envelope only"
+  ],
+  "isolation": {
+    "profileRegularFilesUnchanged": true,
+    "unrelatedUnityEditorPidsUnchanged": true,
+    "unrelatedUnityEditorCount": 0,
+    "accountStore": "Not inspected; doctor and auth status not run.",
+    "projects": "Owned synthetic projects, Player outputs and logs retained in an owned temporary directory"
+  },
+  "clean": {
+    "name": "clean",
+    "durationMs": 31524,
+    "firstSeenMs": {
+      "beeStep": 8995,
+      "probeBegin": 11230,
+      "buildPlayerStart": 11867,
+      "playerBuildProgress": 16135,
+      "outputEntry": 16472,
+      "buildFinished": 27481,
+      "probeResult": 27742
+    },
+    "exitCode": 0,
+    "signal": null,
+    "adapter": {
+      "ok": false,
+      "code": "invalid_output"
+    },
+    "stdoutCharacters": 226266,
+    "stderrCharacters": 0,
+    "stdoutEndsWithEnvelope": true,
+    "envelope": {
+      "success": true,
+      "command": "build",
+      "errors": []
+    },
+    "stderrExcerpt": "",
+    "logMarkers": [
+      "UCT_BUILD_BEGIN",
+      "BuildPlayer: start building target 19",
+      "DisplayProgressbar: Incremental Player Build",
+      "Build Finished, Result: Success.",
+      "UCT_BUILD_RESULT Succeeded bytes=145756743"
+    ],
+    "logEndsWithBuildResult": true,
+    "outputDirectoryExists": true,
+    "lockfileRemains": false,
+    "observedProcessNames": [
+      "Unity.ILPP.Runner.exe",
+      "Unity.exe",
+      "UnityAutoQuitter.exe",
+      "UnityCrashHandler64.exe",
+      "UnityLinker.exe",
+      "UnityPackageManager.exe",
+      "UnityShaderCompiler.exe",
+      "adb.exe",
+      "bee_backend.exe",
+      "cmd.exe",
+      "conhost.exe",
+      "dotnet.exe",
+      "netcorerun.exe",
+      "tasklist.exe",
+      "unity.exe"
+    ],
+    "survivingProcessNames": [],
+    "forcedEditorCleanup": false,
+    "outputTopLevel": [
+      "D3D12",
+      "MonoBleedingEdge",
+      "Proof.exe",
+      "Proof_Data",
+      "UnityCrashHandler64.exe",
+      "UnityPlayer.dll",
+      "WinPixEventRuntime.dll"
+    ]
+  },
+  "interrupted": {
+    "name": "interrupted",
+    "trigger": "first output entry after BuildPlayer start",
+    "durationMs": 16779,
+    "firstSeenMs": {
+      "beeStep": 8989,
+      "probeBegin": 10758,
+      "buildPlayerStart": 11304,
+      "playerBuildProgress": 15734,
+      "outputEntry": 16121,
+      "cancelRequested": 16121
+    },
+    "exitCode": 1,
+    "signal": null,
+    "adapter": {
+      "ok": false,
+      "code": "cancelled",
+      "terminationReason": "cancelled"
+    },
+    "stdoutCharacters": 166184,
+    "stderrCharacters": 0,
+    "stdoutEndsWithEnvelope": false,
+    "stderrExcerpt": "",
+    "logMarkers": [
+      "UCT_BUILD_BEGIN",
+      "BuildPlayer: start building target 19",
+      "DisplayProgressbar: Incremental Player Build"
+    ],
+    "logEndsWithBuildResult": false,
+    "outputDirectoryExists": true,
+    "lockfileRemains": true,
+    "observedProcessNames": [
+      "Unity.ILPP.Runner.exe",
+      "Unity.exe",
+      "UnityAutoQuitter.exe",
+      "UnityCrashHandler64.exe",
+      "UnityPackageManager.exe",
+      "UnityShaderCompiler.exe",
+      "bee_backend.exe",
+      "cmd.exe",
+      "conhost.exe",
+      "dotnet.exe",
+      "netcorerun.exe",
+      "tasklist.exe",
+      "unity.exe"
+    ],
+    "survivingProcessNames": [],
+    "forcedEditorCleanup": false,
+    "outputTopLevel": [
+      "D3D12",
+      "MonoBleedingEdge",
+      "Proof.exe",
+      "Proof_Data",
+      "UnityCrashHandler64.exe",
+      "UnityPlayer.dll",
+      "WinPixEventRuntime.dll"
+    ]
+  },
+  "comparison": {
+    "cleanFiles": 222,
+    "cleanBytes": 145756743,
+    "interruptedFiles": 36,
+    "interruptedBytes": 115423226,
+    "interruptedSubsetOfClean": true,
+    "interruptedMatchesClean": false,
+    "missingFromInterrupted": [
+      "Proof_Data/boot.config",
+      "Proof_Data/Managed/Mono.Security.dll",
+      "Proof_Data/Managed/mscorlib.dll",
+      "Proof_Data/Managed/netstandard.dll",
+      "Proof_Data/Managed/System.ComponentModel.Composition.dll",
+      "Proof_Data/Managed/System.Configuration.dll",
+      "Proof_Data/Managed/System.Core.dll",
+      "Proof_Data/Managed/System.Data.DataSetExtensions.dll",
+      "Proof_Data/Managed/System.Data.dll",
+      "Proof_Data/Managed/System.dll",
+      "Proof_Data/Managed/System.Drawing.dll",
+      "Proof_Data/Managed/System.EnterpriseServices.dll",
+      "Proof_Data/Managed/System.IO.Compression.dll",
+      "Proof_Data/Managed/System.IO.Compression.FileSystem.dll",
+      "Proof_Data/Managed/System.Net.Http.dll",
+      "Proof_Data/Managed/System.Numerics.dll",
+      "Proof_Data/Managed/System.Runtime.Serialization.dll",
+      "Proof_Data/Managed/System.Security.dll",
+      "Proof_Data/Managed/System.ServiceModel.Internals.dll",
+      "Proof_Data/Managed/System.Transactions.dll"
+    ],
+    "sizeDiffers": [
+      "Proof_Data/app.info",
+      "Proof_Data/globalgamemanagers"
+    ]
+  }
+}
