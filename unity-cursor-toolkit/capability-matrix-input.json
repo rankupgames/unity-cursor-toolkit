@@ -23,6 +23,12 @@
         "platform": "Windows"
       },
       {
+        "id": "unity-6000-6-windows-local",
+        "band": "6.6-6.7",
+        "editorVersion": "6000.6.9f1",
+        "platform": "Windows"
+      },
+      {
         "id": "unity-2019-windows-exclusion",
         "band": "2019.4",
         "editorVersion": "2019.4.40f1",
@@ -45,6 +51,12 @@
     },
     {
       "capability": "hasDomainReload",
+      "band": "6.6-6.7",
+      "state": "verified",
+      "evidence": "2026-11-30T04:35:01.764Z: Unity 6000.6.9f1, Windows x64. Isolated local activation, handshake, console and stdio MCP checks passed; hasDomainReload=true. Two fixture-only preference keys and an OS-selected port; default-install activation and other versions/platforms remain untested."
+    },
+    {
+      "capability": "hasDomainReload",
       "band": "Unity 7",
       "state": "verified",
       "evidence": "2026-10-08: Unity 7000.0.0a7 (581996e1a8f7), Windows x64. Production TCP project_info confirmed hasDomainReload=false against System.Private.CoreLib during two real recompiles. Evidence: experiments/coreclr-package-audit/results/unity7-package-lifecycle-2026-10-08T05-27-37-571Z/observation.json. Other versions and platforms remain untested; this does not certify all toolkit flows.\n2026-10-08T10:53:27.759Z: Unity 7000.0.0a7, Windows x64. Isolated local activation, handshake, console and stdio MCP checks passed; hasDomainReload=false. Two fixture-only preference keys and an OS-selected port; default-install activation and other versions/platforms remain untested."
@@ -54,6 +66,12 @@
       "capability": "isCoreCLR",
       "band": "6.0-6.5",
       "state": "verified"
+    },
+    {
+      "capability": "isCoreCLR",
+      "band": "6.6-6.7",
+      "state": "verified",
+      "evidence": "2026-11-30T04:35:01.764Z: Unity 6000.6.9f1, Windows x64. Isolated local activation, handshake, console and stdio MCP checks passed; isCoreCLR=false. Two fixture-only preference keys and an OS-selected port; default-install activation and other versions/platforms remain untested."
     },
     {
       "capability": "isCoreCLR",
