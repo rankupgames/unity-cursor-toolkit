@@ -4513,6 +4513,52 @@ async function testMetaManager() {
 		vscode.workspace.workspaceFolders = origFolders;
 	});
 
+	await testAsync('Resolve Meta File prompt reads typed paths from the linked nested Unity project', async () => {
+		const workspacePath = path.join(tmpDir, 'linked-workspace');
+		const projectPath = path.join(workspacePath, 'Game');
+		fs.mkdirSync(path.join(projectPath, 'Assets'), { recursive: true });
+		fs.mkdirSync(path.join(workspacePath, 'Assets'), { recursive: true });
+		fs.writeFileSync(path.join(projectPath, 'Assets', 'Player.cs.meta'), 'guid: linked\n');
+		fs.writeFileSync(path.join(workspacePath, 'Assets', 'Player.cs.meta'), 'guid: workspace\n');
+		fs.writeFileSync(path.join(workspacePath, 'Assets', 'Outside.cs.meta'), 'guid: outside-linked\n');
+		const originals = [vscode.workspace.workspaceFolders, vscode.window.showInputBox, vscode.window.showWarningMessage, vscode.workspace.openTextDocument];
+		const linked = { current: projectPath };
+		const opened = [], warnings = [];
+		let typed = '', onPrompt;
+		vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(workspacePath), name: 'test' }];
+		vscode.window.showInputBox = async () => { onPrompt?.(); return typed; };
+		vscode.window.showWarningMessage = async message => { warnings.push(message); };
+		vscode.workspace.openTextDocument = async options => { opened.push(options.content); return {}; };
+		const manager = new MetaManager(() => linked.current);
+		const resolve = async (value, asset) => { typed = value; await manager.resolveMetaInteractive(asset); };
+		try {
+			await resolve('Assets/Player.cs');
+			await resolve(path.join(workspacePath, 'Assets', 'Player.cs'));
+			await resolve(undefined, vscode.Uri.file(path.join(workspacePath, 'Assets', 'Player.cs')));
+			assert.deepStrictEqual(opened, ['guid: linked\n', 'guid: workspace\n', 'guid: workspace\n']);
+			assert.deepStrictEqual(warnings, []);
+
+			await resolve('Assets/Outside.cs');
+			await resolve('../Assets/Outside.cs');
+			onPrompt = () => { linked.current = workspacePath; };
+			await resolve('Assets/Player.cs');
+			onPrompt = undefined;
+			assert.strictEqual(opened.length, 3);
+			assert.deepStrictEqual(warnings, [
+				'Meta file not found for: Assets/Outside.cs',
+				'Meta file not found for: ../Assets/Outside.cs',
+				'Linked Unity project changed. Run Resolve Meta File again.'
+			]);
+
+			linked.current = undefined;
+			await resolve('Assets/Outside.cs');
+			assert.strictEqual(opened.at(-1), 'guid: outside-linked\n');
+		} finally {
+			manager.dispose();
+			[vscode.workspace.workspaceFolders, vscode.window.showInputBox, vscode.window.showWarningMessage, vscode.workspace.openTextDocument] = originals;
+		}
+	});
+
 	await testAsync('handleAssetDeleted removes companion .meta file', async () => {
 		const projectPath = path.join(tmpDir, 'p5');
 		fs.mkdirSync(projectPath, { recursive: true });

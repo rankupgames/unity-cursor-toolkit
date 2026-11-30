@@ -32,7 +32,7 @@ export class ProjectModule implements IModule {
 	public async activate(ctx: ModuleContext): Promise<void> {
 		initializeUnityProjectHandler(ctx.extensionContext);
 
-		this.metaManager = new MetaManager();
+		this.metaManager = new MetaManager(getLinkedProjectPath);
 		this.disposables.push(this.metaManager);
 
 		ctx.registerCommand('unity-cursor-toolkit.resolveMeta', async resource => {
