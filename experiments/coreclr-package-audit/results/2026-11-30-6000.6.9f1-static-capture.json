@@ -1,0 +1,54 @@
+{
+  "sourceRevision": "51b1e06b39318873807a0194bf7fdb6c6a26c8a1",
+  "editorVersion": "6000.6.9f1",
+  "editorRevision": "8c45277fb9c5",
+  "scriptingRuntime": "Mono",
+  "platform": "windows-x64",
+  "project": "CursorUnityTool",
+  "fixture": "Package and sample assets with synthetic static fields in a disposable project. Newtonsoft Json 3.2.2 resolved from the Editor-bundled package; com.unity.modules.vr omitted because this Editor has no built-in manifest for it.",
+  "snapshot": {
+    "observedAt": "2026-11-30T04:42:59.627Z",
+    "exitCode": 0,
+    "maxFields": 1000,
+    "maxScanMilliseconds": 10,
+    "verified": [
+      "Disabled capture returns no snapshot",
+      "User assembly allowlist and system assembly exclusion",
+      "Stable and changing fingerprints",
+      "Unreadable fields and supported array length",
+      "Field and time budgets discard the snapshot and warn once",
+      "Carried, reset, added, removed and unreadable classifications"
+    ],
+    "samples": [
+      {"scanDurationMs": 1.6845, "totalCaptureMilliseconds": 1.8374, "fieldCount": 34, "complete": true},
+      {"scanDurationMs": 1.5587, "totalCaptureMilliseconds": 1.5691, "fieldCount": 34, "complete": true},
+      {"scanDurationMs": 1.4814, "totalCaptureMilliseconds": 1.4895, "fieldCount": 34, "complete": true},
+      {"scanDurationMs": 1.5387, "totalCaptureMilliseconds": 1.548, "fieldCount": 34, "complete": true},
+      {"scanDurationMs": 5.1898, "totalCaptureMilliseconds": 5.201, "fieldCount": 34, "complete": true},
+      {"scanDurationMs": 1.6698, "totalCaptureMilliseconds": 1.6839, "fieldCount": 34, "complete": true},
+      {"scanDurationMs": 1.7344, "totalCaptureMilliseconds": 1.7468, "fieldCount": 34, "complete": true},
+      {"scanDurationMs": 2.0003, "totalCaptureMilliseconds": 2.0141, "fieldCount": 34, "complete": true},
+      {"scanDurationMs": 1.628, "totalCaptureMilliseconds": 1.6433, "fieldCount": 34, "complete": true},
+      {"scanDurationMs": 1.6263, "totalCaptureMilliseconds": 1.6362, "fieldCount": 34, "complete": true}
+    ]
+  },
+  "transitions": {
+    "observedAt": "2026-11-30T04:43:50.136Z",
+    "exitCode": 0,
+    "fieldCapWarnings": 5,
+    "reports": [
+      {"round": "fast", "transition": "ExitingEditMode", "beforeTransition": "", "complete": false, "fieldCount": 0, "incompleteReason": "missing_before"},
+      {"round": "fast", "transition": "EnteredPlayMode", "beforeTransition": "ExitingEditMode", "complete": true, "fieldCount": 5, "retainedFixture": "carried", "resetFixture": "reset"},
+      {"round": "fast", "transition": "ExitingPlayMode", "beforeTransition": "EnteredPlayMode", "complete": true, "fieldCount": 5, "retainedFixture": "carried", "resetFixture": "carried"},
+      {"round": "fast", "transition": "EnteredEditMode", "beforeTransition": "ExitingPlayMode", "complete": true, "fieldCount": 5, "retainedFixture": "carried", "resetFixture": "carried"},
+      {"round": "cap", "transition": "ExitingEditMode", "beforeTransition": "", "complete": false, "fieldCount": 0, "incompleteReason": "missing_before"},
+      {"round": "cap", "transition": "EnteredPlayMode", "beforeTransition": "ExitingEditMode", "complete": false, "fieldCount": 0, "incompleteReason": "snapshot_skipped"},
+      {"round": "cap", "transition": "ExitingPlayMode", "beforeTransition": "EnteredPlayMode", "complete": false, "fieldCount": 0, "incompleteReason": "snapshot_skipped"},
+      {"round": "cap", "transition": "EnteredEditMode", "beforeTransition": "ExitingPlayMode", "complete": false, "fieldCount": 0, "incompleteReason": "snapshot_skipped"},
+      {"round": "mono", "transition": "ExitingEditMode", "beforeTransition": "", "complete": false, "fieldCount": 0, "incompleteReason": "missing_before"},
+      {"round": "mono", "transition": "EnteredPlayMode", "beforeTransition": "ExitingEditMode", "complete": true, "fieldCount": 5, "retainedFixture": "reset", "resetFixture": "reset"},
+      {"round": "mono", "transition": "ExitingPlayMode", "beforeTransition": "EnteredPlayMode", "complete": true, "fieldCount": 5, "retainedFixture": "carried", "resetFixture": "carried"},
+      {"round": "mono", "transition": "EnteredEditMode", "beforeTransition": "ExitingPlayMode", "complete": true, "fieldCount": 5, "retainedFixture": "carried", "resetFixture": "carried"}
+    ]
+  }
+}
