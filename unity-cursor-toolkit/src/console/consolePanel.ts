@@ -146,6 +146,7 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 	}
 
 	public async exportLogs(): Promise<void> {
+		const entries = this.bridge.getEntries();
 		const uri = await vscode.window.showSaveDialog({
 			filters: {
 				'Log Files': ['log'],
@@ -158,7 +159,6 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 			return;
 		}
 
-		const entries = this.bridge.getEntries();
 		let content: string;
 		if (uri.fsPath.endsWith('.json')) {
 			content = JSON.stringify(entries, null, 2);

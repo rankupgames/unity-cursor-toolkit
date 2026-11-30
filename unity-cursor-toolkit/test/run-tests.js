@@ -5064,6 +5064,60 @@ async function testConsolePanelLogic() {
 		vscode.env.clipboard.writeText = origWrite;
 	});
 
+	await testAsync('export command writes entries captured before the save prompt', async () => {
+		const { ConsoleModule } = require(path.join(outDir, 'console', 'index'));
+		const exportDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-console-export-'));
+		const localEmitter = new MockEventEmitter();
+		const commands = new Map();
+		const consoleModule = new ConsoleModule();
+		const fire = message => localEmitter.fire({ command: 'consoleEntry', payload: { command: 'consoleEntry', type: 'Log', message, stackTrace: '', timestamp: '2026-01-01T12:00:00Z' } });
+		const originalSave = vscode.window.showSaveDialog;
+		let prompt;
+		vscode.window.showSaveDialog = () => (prompt = createDeferred()).promise;
+		try {
+			await consoleModule.activate({
+				connectionManager: { info: {}, onMessage: localEmitter.event },
+				registerCommand: (id, run) => commands.set(id, run),
+				registerToolProvider() {},
+				registerStatusBarContributor() {}
+			});
+			const exportLogs = commands.get('unity-cursor-toolkit.console.export');
+			const exportAndChange = async (target) => {
+				for (let i = 0; i < 1_000; i++) fire('entry ' + i);
+				const exported = exportLogs();
+				fire('during prompt');
+				commands.get('unity-cursor-toolkit.console.clear')();
+				prompt.resolve(target);
+				await exported;
+			};
+
+			const jsonPath = path.join(exportDir, 'console.json');
+			await exportAndChange(vscode.Uri.file(jsonPath));
+			const json = JSON.parse(fs.readFileSync(jsonPath, 'utf-8'));
+			assert.strictEqual(json.length, 1_000);
+			assert.strictEqual(json[0].message, 'entry 0');
+			assert.strictEqual(json[999].message, 'entry 999');
+
+			const logPath = path.join(exportDir, 'console.log');
+			await exportAndChange(vscode.Uri.file(logPath));
+			const log = fs.readFileSync(logPath, 'utf-8');
+			assert.ok(log.startsWith('Unity Console Output:\n---\n[LOG] [2026-01-01T12:00:00Z] entry 0\n'));
+			assert.ok(log.endsWith('[LOG] [2026-01-01T12:00:00Z] entry 999'));
+			assert.ok(!log.includes('during prompt'));
+
+			await exportAndChange(undefined);
+			assert.deepStrictEqual(fs.readdirSync(exportDir).sort(), ['console.json', 'console.log']);
+
+			const failing = exportLogs();
+			prompt.resolve(vscode.Uri.file(path.join(exportDir, 'missing', 'console.log')));
+			await assert.rejects(failing, { code: 'ENOENT' });
+		} finally {
+			vscode.window.showSaveDialog = originalSave;
+			await consoleModule.deactivate();
+			fs.rmSync(exportDir, { recursive: true, force: true });
+		}
+	});
+
 	test('webview script uses CSP nonce instead of unsafe inline script', () => {
 		const html = panel.getHtml({ cspSource: 'vscode-webview:' });
 		assert.ok(html.includes("script-src vscode-webview: 'nonce-"));

@@ -86,9 +86,7 @@ export class ConsoleModule implements IModule {
 			this.provider?.snapshot();
 		});
 
-		ctx.registerCommand('unity-cursor-toolkit.console.export', () => {
-			this.provider?.exportLogs();
-		});
+		ctx.registerCommand('unity-cursor-toolkit.console.export', () => this.provider?.exportLogs());
 
 		ctx.registerToolProvider(new ConsoleMcpTools(this.bridge!));
 		ctx.registerStatusBarContributor(new ConsoleStatusBarContributor());
