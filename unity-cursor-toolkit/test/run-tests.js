@@ -5886,9 +5886,12 @@ async function testUnityCliAdapter() {
 		assert.ok(!acceptance.records.some(record => /^\s*Created GICache directory at [A-Z]:[\\/]/im.test(record.stderr ?? '')));
 	});
 	const accepted = name => acceptance.records.find(record => record.name === name);
+	const locked = JSON.parse(fs.readFileSync(path.join(captures, '2026-11-30-cli-1.0.0-beta.12-windows-x64-locked-project.json'), 'utf8'));
 	for (const [name, record, command, code, nativeCode, editorVersion] of [
 		['missing exact Editor', missingEditor, 'open', 'missing_editor', 'COMMAND_FAILED', '6000.6.999f1'],
 		['missing exact Editor with architecture', accepted('missing exact Editor'), 'run', 'missing_editor', 'COMMAND_FAILED', '6000.6.4f1'],
+		['project open in a running Editor', { ...locked.cliTest, stdout: locked.cliTest.stdout.replaceAll('(PID <pid>)', '(PID 12345)') }, 'test', 'project_locked', 'COMMAND_FAILED'],
+		['unexpected lock owner format stays generic', locked.cliTest, 'test', 'operation_failed', 'COMMAND_FAILED'],
 		['iOS native build refusal', accepted('missing module native target'), 'build', 'operation_failed', 'COMMAND_FAILED'],
 		['iOS execute-method module failure framing', accepted('missing module execute method'), 'build', 'invalid_output', undefined],
 		['compiler failure stays generic', proof('run-cached-framework-incompatible'), 'run', 'operation_failed', 'COMMAND_FAILED'],

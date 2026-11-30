@@ -62,8 +62,9 @@ middle of logs. The captured build output does not satisfy this parser.
 
 Typed failures retain the native CLI code and exit value. In particular,
 `COMMAND_FAILED` is generic; it does not prove authentication, locking,
-compilation, or module failure. The exact captured missing-Editor message has a
-local `missing_editor` diagnosis without changing its native code. See the
+compilation, or module failure. The exact captured missing-Editor and
+project-already-open messages have local `missing_editor` and `project_locked`
+diagnoses without changing their native code. See the
 [failure matrix](UNITY_LANDSCAPE.md#adapter-failure-matrix) for pending cases.
 
 Caller timeout and cancellation have separate codes. Windows cleanup uses the

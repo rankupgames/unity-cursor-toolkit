@@ -241,6 +241,7 @@ closed. Native codes and raw exit/signal values remain in the typed result.
 | Different version | version_mismatch; found/expected retained | Select the pinned binary; diagnostic warning, no automatic upgrade |
 | Invalid arguments | invalid_arguments / INVALID_COMMAND_ARGS, exit 2 | Use the pinned help; captured test-list and baseline failures |
 | Exact Editor absent | missing_editor / COMMAND_FAILED, exit 6 | Install the declared version and required modules; captured 6000.6.999f1 and 6000.6.4f1 (x86_64) messages, no substitution |
+| Project open in another Editor | project_locked / COMMAND_FAILED, exit 6 | Close that Editor normally; captured beta.12 test against an owned 6000.3.28f1 batch Editor holding Temp/UnityLockfile, no second Editor started. The CLI test adapter refuses earlier on the lockfile with no CLI spawn |
 | Compiler failure | operation_failed / COMMAND_FAILED, exit 6 | Inspect the Editor log; captured framework ambiguity remains generic |
 | Failing tests | tests_failed / TESTS_FAILED, exit 8 | Inspect the NUnit results; captured deliberate failure |
 | CLI test timeout | timed_out / TEST_TIMED_OUT, exit 6 | Inspect incomplete results before retrying; captured timeout |
@@ -253,7 +254,7 @@ closed. Native codes and raw exit/signal values remain in the typed result.
 | Non-specific CLI failure | operation_failed; native code and exit retained | Inspect source diagnostics; no invented native subtype |
 | Undocumented exit code | unknown_exit; native code, exit and streams retained | Inspect the pinned CLI output; recorded generic envelope with an injected unknown numeric exit protects this boundary |
 | Missing module / build failure | invalid_output for mixed captures; operation_failed for the exit 2 iOS refusal; no module-specific native code | Android and iOS absence is demonstrated in the Editor log/inventory, not a CLI module preflight; specific classification pending |
-| Authentication, ambiguous installed Editors, locked project | Capture and specific classification pending | Do not infer these from generic COMMAND_FAILED; RUG-549 acceptance remains partial |
+| Authentication, ambiguous installed Editors | Capture and specific classification pending | Do not infer these from generic COMMAND_FAILED; RUG-549 acceptance remains partial |
 
 Streams are bounded to 1,048,576 characters each. Windows cancellation invokes
 `taskkill /PID <owned CLI PID> /T /F` directly and waits for utility success

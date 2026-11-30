@@ -5,7 +5,7 @@ import * as path from 'path';
 export const UNITY_CLI_EXPECTED_VERSION = '1.0.0-beta.12';
 
 export type UnityCliErrorCode = 'cli_not_found' | 'unsupported_binary' | 'version_mismatch'
-	| 'invalid_arguments' | 'tests_failed' | 'timed_out' | 'cancelled' | 'missing_editor'
+	| 'invalid_arguments' | 'tests_failed' | 'timed_out' | 'cancelled' | 'missing_editor' | 'project_locked'
 	| 'operation_failed' | 'unknown_exit' | 'invalid_output' | 'policy_refused' | 'spawn_failed' | 'cleanup_failed';
 
 export interface UnityCliError {
@@ -121,12 +121,15 @@ function parseOutput(output: UnityCliOutput, command: string, truncated: boolean
 		: 'Inspect the CLI diagnostic and Editor log; do not substitute another Editor.', output);
 	if (!result.ok) {
 		result.error.nativeCode = native.code;
-		// This local diagnosis uses the recorded message; the CLI still reports COMMAND_FAILED.
+		// These local diagnoses use the recorded messages; the CLI still reports COMMAND_FAILED.
 		const missingEditor = native.code === 'COMMAND_FAILED' && /^Editor ([^\s]+)(?: \([^)]+\))? is not installed\. /.exec(native.message);
 		if (missingEditor) {
 			result.error.code = 'missing_editor';
 			result.error.editorVersion = missingEditor[1];
 			result.error.recovery = 'Install the declared Editor ' + missingEditor[1] + ' with the required modules, then retry.';
+		} else if (native.code === 'COMMAND_FAILED' && /^The project at ".+" is already open in a running Editor \(PID \d+\)\. /.test(native.message)) {
+			result.error.code = 'project_locked';
+			result.error.recovery = 'Close the project normally in the running Editor, then retry.';
 		}
 	}
 	return result;
