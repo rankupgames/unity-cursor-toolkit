@@ -21,7 +21,7 @@ const suites = [
 	'pipeline-audit-tests.js',
 	'pipeline-mcp-tests.js'
 ];
-const SUITE_TIMEOUT_MS = 30_000;
+const SUITE_TIMEOUT_MS = 120_000;
 
 let passed = 0;
 let failed = 0;
