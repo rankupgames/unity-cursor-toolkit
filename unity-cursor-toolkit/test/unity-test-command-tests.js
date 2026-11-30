@@ -2,9 +2,11 @@
 const assert = require('assert'), Module = require('module');
 const originalLoad = Module._load, commands = new Map(), output = [], progress = [];
 let choices = [], cancel, disposed = false;
-const vscode = { ProgressLocation: { Notification: 15 }, window: {
+const nextChoice = token => { const choice = choices.shift(); return typeof choice === 'function' ? choice(token) : choice; };
+class CancellationTokenSource { constructor() { const listeners = []; this.token = { isCancellationRequested: false, onCancellationRequested: run => { listeners.push(run); return { dispose() {} }; } }; this.cancel = () => { if (!this.token.isCancellationRequested) { this.token.isCancellationRequested = true; listeners.forEach(run => run()); } }; } dispose() {} }
+const vscode = { CancellationTokenSource, ProgressLocation: { Notification: 15 }, window: {
  createOutputChannel: () => ({ show() {}, appendLine: text => output.push(text), dispose: () => { disposed = true; } }),
- showQuickPick: async () => choices.shift(), showInputBox: async () => choices.shift(),
+ showQuickPick: async (_items, _options, token) => nextChoice(token), showInputBox: async (_options, token) => nextChoice(token),
  withProgress: async (_options, run) => run({ report: value => progress.push(value.message) }, { onCancellationRequested: callback => { cancel = callback; return { dispose() {} }; } })
 } };
 Module._load = (name, ...rest) => name === 'vscode' ? vscode : originalLoad.call(Module, name, ...rest);
@@ -32,12 +34,36 @@ async function main() {
   finally {ui.dispose();}
  });
  await test('command cancellation and module shutdown abort only owned requests and wait for completion', async () => {
-  let aborted=0; const ui = new UnityTestCommands({registerCommand:(name,run)=>commands.set(name,run)}, {execute:async(_name,_args,context)=>new Promise(resolve=>context.signal.addEventListener('abort',()=>{aborted++;resolve({...result,status:'cancelled'});},{once:true}))});
+  let aborted=0, started; const ui = new UnityTestCommands({registerCommand:(name,run)=>commands.set(name,run)}, {execute:async(_name,_args,context)=>new Promise(resolve=>{started();context.signal.addEventListener('abort',()=>{aborted++;resolve({...result,status:'cancelled'});},{once:true});})});
+  const executionStarted=()=>new Promise(resolve=>{started=resolve;});
   try {
-   const first=commands.get('unity-cursor-toolkit.tests.run')({mode:'EditMode',backend:'bridge',filter:{}}); cancel(); await first; assert.equal(aborted,1);
-   const second=commands.get('unity-cursor-toolkit.tests.list')({mode:'PlayMode',backend:'bridge',filter:{}}); await ui.stop(); await second; assert.equal(aborted,2);
+   let running=executionStarted(); const first=commands.get('unity-cursor-toolkit.tests.run')({mode:'EditMode',backend:'bridge',filter:{}}); await running; cancel(); await first; assert.equal(aborted,1);
+   running=executionStarted(); const second=commands.get('unity-cursor-toolkit.tests.list')({mode:'PlayMode',backend:'bridge',filter:{}}); await running; await ui.stop(); await second; assert.equal(aborted,2);
   } finally { ui.dispose(); }
   assert.equal(disposed,true);
+ });
+ await test('module shutdown cancels open test prompts and refuses new commands', async () => {
+  for (const answer of [undefined, 'EditMode']) {
+   let executed = 0;
+   let selectionToken;
+   const ui = new UnityTestCommands({ registerCommand: (name, run) => commands.set(name, run) }, {
+    execute: async () => { executed++; return result; }
+   });
+   choices = [token => new Promise(resolve => {
+    selectionToken = token;
+    token.onCancellationRequested(() => resolve(answer));
+   })];
+   try {
+    const selection = commands.get('unity-cursor-toolkit.tests.list')({ backend: 'bridge', filter: {} });
+    const stopping = ui.stop();
+    await commands.get('unity-cursor-toolkit.tests.run')({ mode: 'EditMode', backend: 'bridge', filter: {} });
+    await stopping;
+    await selection;
+    assert.equal(selectionToken.isCancellationRequested, true);
+    assert.equal(executed, 0);
+    assert.deepStrictEqual(choices, []);
+   } finally { ui.dispose(); }
+  }
  });
  console.log(`\n${passed} passed, ${failed} failed, ${passed+failed} total`);if(failed)process.exitCode=1;
 }

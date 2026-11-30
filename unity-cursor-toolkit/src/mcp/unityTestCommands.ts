@@ -6,36 +6,49 @@ import { UnityTestMcpTools } from './unityTestTools';
 export class UnityTestCommands implements vscode.Disposable {
 	private readonly output = vscode.window.createOutputChannel('Unity Tests');
 	private readonly pending = new Map<AbortController, Promise<void>>();
+	private stopped = false;
 	constructor(ctx: ModuleContext, private readonly tools: UnityTestMcpTools) {
 		ctx.registerCommand('unity-cursor-toolkit.tests.list', args => this.start('list_tests', args));
 		ctx.registerCommand('unity-cursor-toolkit.tests.run', args => this.start('run_tests', args));
 	}
 	public async stop(): Promise<void> {
+		this.stopped = true;
 		for (const controller of this.pending.keys()) { controller.abort(); }
 		await Promise.allSettled(this.pending.values());
 	}
 	public dispose(): void { this.output.dispose(); }
 	private async start(name: 'list_tests' | 'run_tests', supplied: unknown): Promise<void> {
+		if (this.stopped) return;
+		const controller = new AbortController();
+		const selection = new vscode.CancellationTokenSource();
+		controller.signal.addEventListener('abort', () => selection.cancel(), { once: true });
+		const operation = this.select(supplied, selection.token).then(args => args && !controller.signal.aborted ? this.execute(name, args, controller) : undefined);
+		this.pending.set(controller, operation);
+		try { await operation; } finally { this.pending.delete(controller); selection.dispose(); }
+	}
+	private async select(supplied: unknown, token: vscode.CancellationToken): Promise<Record<string, unknown> | undefined> {
 		const args = supplied && typeof supplied === 'object' && !Array.isArray(supplied) ? { ...supplied as Record<string, unknown> } : {};
 		if (!args.mode) {
-			args.mode = await vscode.window.showQuickPick(['EditMode', 'PlayMode'], { placeHolder: 'Select test mode' });
-			if (!args.mode) { return; }
+			args.mode = await vscode.window.showQuickPick(['EditMode', 'PlayMode'], { placeHolder: 'Select test mode' }, token);
+			if (!args.mode) { return undefined; }
 		}
 		if (!args.backend) {
-			args.backend = await vscode.window.showQuickPick(['auto', 'bridge', 'cli'], { placeHolder: 'Select test backend (CLI requires a closed local project)' });
-			if (!args.backend) { return; }
+			args.backend = await vscode.window.showQuickPick(['auto', 'bridge', 'cli'], { placeHolder: 'Select test backend (CLI requires a closed local project)' }, token);
+			if (!args.backend) { return undefined; }
 		}
 		if (args.filter === undefined) {
-			const filter = await vscode.window.showQuickPick(['All tests', 'assembly', 'namespace', 'class', 'test', 'category'], { placeHolder: 'Select an exact test filter' });
-			if (!filter) { return; }
+			const filter = await vscode.window.showQuickPick(['All tests', 'assembly', 'namespace', 'class', 'test', 'category'], { placeHolder: 'Select an exact test filter' }, token);
+			if (!filter) { return undefined; }
 			if (filter !== 'All tests') {
-				const value = await vscode.window.showInputBox({ prompt: 'Enter the literal ' + filter + ' name', ignoreFocusOut: true });
-				if (!value) { return; }
+				const value = await vscode.window.showInputBox({ prompt: 'Enter the literal ' + filter + ' name', ignoreFocusOut: true }, token);
+				if (!value) { return undefined; }
 				args.filter = { [filter]: value };
 			}
 		}
-		const controller = new AbortController();
-		const operation = Promise.resolve(vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: name === 'list_tests' ? 'List Unity Tests' : 'Run Unity Tests', cancellable: true }, async (progress, token) => {
+		return args;
+	}
+	private async execute(name: 'list_tests' | 'run_tests', args: Record<string, unknown>, controller: AbortController): Promise<void> {
+		await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: name === 'list_tests' ? 'List Unity Tests' : 'Run Unity Tests', cancellable: true }, async (progress, token) => {
 			const subscription = token.onCancellationRequested(() => controller.abort());
 			this.output.show(true);
 			try {
@@ -49,8 +62,6 @@ export class UnityTestCommands implements vscode.Disposable {
 				this.output.appendLine(JSON.stringify(result.summary));
 				if (result.error) { this.output.appendLine(result.error.code + ': ' + result.error.message + ' ' + result.error.recovery); }
 			} finally { subscription.dispose(); }
-		})).then(() => undefined);
-		this.pending.set(controller, operation);
-		try { await operation; } finally { this.pending.delete(controller); }
+		});
 	}
 }
