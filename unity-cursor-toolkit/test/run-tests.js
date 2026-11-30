@@ -4299,6 +4299,97 @@ function testCsprojGenerator() {
 }
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// project/folderTemplates.ts
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+async function testFolderTemplates() {
+	console.log('\n── project/folderTemplates.ts ──');
+	const { pickAndGenerateTemplate } = require(path.join(outDir, 'project', 'folderTemplates'));
+	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-folder-templates-'));
+	const original = {
+		folders: vscode.workspace.workspaceFolders,
+		quickPick: vscode.window.showQuickPick,
+		folderPick: vscode.window.showWorkspaceFolderPick,
+		warning: vscode.window.showWarningMessage
+	};
+	const folder = name => {
+		const root = path.join(tmpDir, name);
+		fs.mkdirSync(root, { recursive: true });
+		return { uri: vscode.Uri.file(root), name };
+	};
+	const generated = root => fs.existsSync(path.join(root, 'Assets', 'Scripts'));
+	const run = async ({ folders, linked, template = 'Standard', pickFolder, onTemplatePick }) => {
+		const prompts = [], warnings = [];
+		vscode.workspace.workspaceFolders = folders;
+		vscode.window.showWorkspaceFolderPick = async () => { prompts.push('folder'); return pickFolder; };
+		vscode.window.showQuickPick = async items => {
+			prompts.push('template');
+			onTemplatePick?.();
+			return items.find(item => item.label === template);
+		};
+		vscode.window.showWarningMessage = async message => { warnings.push(message); };
+		await pickAndGenerateTemplate(() => linked.current);
+		return { prompts, warnings };
+	};
+
+	try {
+		await testAsync('folder structure targets the linked nested Unity project', async () => {
+			const workspace = folder('linked-workspace');
+			const project = path.join(workspace.uri.fsPath, 'Game');
+			fs.mkdirSync(path.join(project, 'Assets'), { recursive: true });
+			const { prompts } = await run({ folders: [workspace, folder('linked-other')], linked: { current: project } });
+			assert.deepStrictEqual(prompts, ['template']);
+			assert.ok(generated(project));
+			assert.ok(!generated(workspace.uri.fsPath));
+		});
+
+		await testAsync('folder structure uses the only workspace folder when unlinked', async () => {
+			const only = folder('single');
+			const { prompts } = await run({ folders: [only], linked: {} });
+			assert.deepStrictEqual(prompts, ['template']);
+			assert.ok(generated(only.uri.fsPath));
+		});
+
+		await testAsync('folder structure requires a target choice for several unlinked folders', async () => {
+			const first = folder('multi-first'), second = folder('multi-second');
+			const { prompts } = await run({ folders: [first, second], linked: {}, pickFolder: second });
+			assert.deepStrictEqual(prompts, ['folder', 'template']);
+			assert.ok(generated(second.uri.fsPath));
+			assert.ok(!generated(first.uri.fsPath));
+		});
+
+		await testAsync('cancelled folder structure prompts write nothing', async () => {
+			const first = folder('cancel-first'), second = folder('cancel-second');
+			const folderCancel = await run({ folders: [first, second], linked: {}, pickFolder: undefined });
+			assert.deepStrictEqual(folderCancel.prompts, ['folder']);
+			await run({ folders: [first], linked: {}, template: 'Missing' });
+			assert.ok(!generated(first.uri.fsPath));
+			assert.ok(!generated(second.uri.fsPath));
+		});
+
+		await testAsync('folder structure refuses a project relink while its prompt is open', async () => {
+			const before = folder('relink-before'), after = folder('relink-after');
+			const linked = { current: before.uri.fsPath };
+			const relinked = await run({ folders: [before, after], linked, onTemplatePick: () => { linked.current = after.uri.fsPath; } });
+			const unlinked = { current: undefined };
+			const newlyLinked = await run({ folders: [before, after], linked: unlinked, pickFolder: before, onTemplatePick: () => { unlinked.current = after.uri.fsPath; } });
+			assert.deepStrictEqual([...relinked.warnings, ...newlyLinked.warnings], [
+				'Linked Unity project changed. Run Generate Folder Structure again.',
+				'Linked Unity project changed. Run Generate Folder Structure again.'
+			]);
+			assert.ok(!generated(before.uri.fsPath));
+			assert.ok(!generated(after.uri.fsPath));
+		});
+	} finally {
+		vscode.workspace.workspaceFolders = original.folders;
+		vscode.window.showQuickPick = original.quickPick;
+		vscode.window.showWorkspaceFolderPick = original.folderPick;
+		vscode.window.showWarningMessage = original.warning;
+		fs.rmSync(tmpDir, { recursive: true, force: true });
+	}
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 // project/metaManager.ts
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
@@ -6125,6 +6216,7 @@ async function main() {
 	await testFileWatcher();
 	testStatusBarController();
 	testCsprojGenerator();
+	await testFolderTemplates();
 	await testMetaManager();
 	await testProjectHandler();
 	await testProjectMcpTools();

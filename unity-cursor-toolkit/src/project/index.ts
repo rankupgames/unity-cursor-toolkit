@@ -47,7 +47,7 @@ export class ProjectModule implements IModule {
 
 		ctx.registerCommand('unity-cursor-toolkit.generateFolderStructure', async () => {
 			const { pickAndGenerateTemplate } = await import('./folderTemplates');
-			await pickAndGenerateTemplate();
+			await pickAndGenerateTemplate(getLinkedProjectPath);
 		});
 
 		ctx.registerToolProvider(new ProjectMcpTools(this.metaManager!));

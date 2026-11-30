@@ -111,14 +111,25 @@ const BUILT_IN_TEMPLATES: FolderTemplate[] = [
 	}
 ];
 
-export const pickAndGenerateTemplate = async (): Promise<void> => {
+const pickWorkspaceRoot = async (): Promise<string | undefined> => {
 	const workspaceFolders = vscode.workspace.workspaceFolders;
 	if (workspaceFolders == null || workspaceFolders.length === 0) {
 		vscode.window.showErrorMessage('No workspace folder open.');
+		return undefined;
+	}
+	if (workspaceFolders.length === 1) {
+		return workspaceFolders[0].uri.fsPath;
+	}
+	const folder = await vscode.window.showWorkspaceFolderPick({ placeHolder: 'Select the Unity project folder' });
+	return folder?.uri.fsPath;
+};
+
+export const pickAndGenerateTemplate = async (getLinkedProjectPath: () => string | undefined): Promise<void> => {
+	const linkedProjectPath = getLinkedProjectPath();
+	const rootPath = linkedProjectPath ?? await pickWorkspaceRoot();
+	if (rootPath == null) {
 		return;
 	}
-
-	const rootPath = workspaceFolders[0].uri.fsPath;
 
 	const items = BUILT_IN_TEMPLATES.map((t) => ({
 		label: t.name,
@@ -131,6 +142,10 @@ export const pickAndGenerateTemplate = async (): Promise<void> => {
 	});
 
 	if (selected == null) {
+		return;
+	}
+	if (getLinkedProjectPath() !== linkedProjectPath) {
+		vscode.window.showWarningMessage('Linked Unity project changed. Run Generate Folder Structure again.');
 		return;
 	}
 
