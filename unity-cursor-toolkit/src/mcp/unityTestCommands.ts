@@ -7,7 +7,7 @@ export class UnityTestCommands implements vscode.Disposable {
 	private readonly output = vscode.window.createOutputChannel('Unity Tests');
 	private readonly pending = new Map<AbortController, Promise<void>>();
 	private stopped = false;
-	constructor(ctx: ModuleContext, private readonly tools: UnityTestMcpTools) {
+	constructor(ctx: ModuleContext, private readonly tools: UnityTestMcpTools, private readonly getLinkedProjectPath: () => string | undefined) {
 		ctx.registerCommand('unity-cursor-toolkit.tests.list', args => this.start('list_tests', args));
 		ctx.registerCommand('unity-cursor-toolkit.tests.run', args => this.start('run_tests', args));
 	}
@@ -28,6 +28,8 @@ export class UnityTestCommands implements vscode.Disposable {
 	}
 	private async select(supplied: unknown, token: vscode.CancellationToken): Promise<Record<string, unknown> | undefined> {
 		const args = supplied && typeof supplied === 'object' && !Array.isArray(supplied) ? { ...supplied as Record<string, unknown> } : {};
+		const usesLinkedProject = args.projectPath == null;
+		const linkedProjectPath = usesLinkedProject ? this.getLinkedProjectPath() : undefined;
 		if (!args.mode) {
 			args.mode = await vscode.window.showQuickPick(['EditMode', 'PlayMode'], { placeHolder: 'Select test mode' }, token);
 			if (!args.mode) { return undefined; }
@@ -44,6 +46,14 @@ export class UnityTestCommands implements vscode.Disposable {
 				if (!value) { return undefined; }
 				args.filter = { [filter]: value };
 			}
+		}
+		if (token.isCancellationRequested) { return undefined; }
+		if (usesLinkedProject) {
+			if (this.getLinkedProjectPath() !== linkedProjectPath) {
+				vscode.window.showWarningMessage('Linked Unity project changed. Run the test command again.');
+				return undefined;
+			}
+			if (linkedProjectPath !== undefined) { args.projectPath = linkedProjectPath; }
 		}
 		return args;
 	}
