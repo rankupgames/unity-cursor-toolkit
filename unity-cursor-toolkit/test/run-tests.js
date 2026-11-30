@@ -4981,6 +4981,29 @@ async function testConsolePanelLogic() {
 		assert.strictEqual(messages.length, 2);
 	});
 
+	test('Console search matches Assets paths with either slash convention', () => {
+		const { controls, messages, receive } = startConsoleWebview();
+		receive({ type: 'bulk', entries: [
+			{ type: 'error', timestamp: '12:00:00', message: 'Windows stack', stackTrace: 'Player.Update () (at G:\\Game\\Assets\\Scripts\\Player.cs:42)' },
+			{ type: 'error', timestamp: '12:00:01', message: 'Forward stack', stackTrace: 'Enemy.Update () (at /game/Assets/Scripts/Enemy.cs:7)' },
+			{ type: 'log', timestamp: '12:00:02', message: 'Plain text a\\b' },
+			{ type: 'log', timestamp: '12:00:03', message: 'Different text a/b' }
+		] });
+		const search = controls.get('search'), copy = controls.get('copy');
+		const copyVisible = value => {
+			search.value = value;
+			search.listeners.get('input')();
+			copy.listeners.get('click')();
+			return messages.at(-1).text.split('\n\n').map(text => text.split('\n')[0].split('] ').at(-1));
+		};
+		assert.deepStrictEqual(copyVisible('Assets/Scripts/Player.cs'), ['Windows stack']);
+		assert.deepStrictEqual(copyVisible('assets\\scripts\\enemy.cs'), ['Forward stack']);
+		assert.deepStrictEqual(copyVisible('Assets\\Scripts'), ['Windows stack', 'Forward stack']);
+		assert.deepStrictEqual(copyVisible('plain'), ['Plain text a\\b']);
+		assert.deepStrictEqual(copyVisible('a\\b'), ['Plain text a\\b']);
+		assert.deepStrictEqual(copyVisible('a/b'), ['Different text a/b']);
+	});
+
 	test('Errors filter keeps asserts and exceptions while other filters stay exact', () => {
 		const { controls, messages, receive } = startConsoleWebview();
 		receive({ type: 'bulk', entries: [

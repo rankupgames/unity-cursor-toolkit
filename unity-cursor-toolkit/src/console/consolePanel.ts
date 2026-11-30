@@ -398,7 +398,11 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 		function entryIsVisible(el) {
 			var f = filterEl.value;
 			var typeMatch = f === 'all' || el.dataset.type === f || (f === 'error' && (el.dataset.type === 'exception' || el.dataset.type === 'assert'));
-			var searchMatch = searchTerm.length === 0 || (el.dataset.search || '').includes(searchTerm.toLowerCase());
+			var searchable = el.dataset.search || '';
+			var term = searchTerm.toLowerCase();
+			var assetTerm = term.replace(/\\\\/g, '/');
+			var searchMatch = searchable.includes(term)
+				|| (assetTerm.startsWith('assets/') && searchable.replace(/\\\\/g, '/').includes(assetTerm));
 			return typeMatch && searchMatch;
 		}
 
