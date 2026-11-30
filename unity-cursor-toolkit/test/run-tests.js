@@ -5268,13 +5268,15 @@ async function testConsolePanelLogic() {
 		assert.strictEqual(messages.length, 2);
 	});
 
-	test('Console search matches Assets paths with either slash convention', () => {
+	test('Console search matches Assets and Packages paths with either slash convention', () => {
 		const { controls, messages, receive } = startConsoleWebview();
 		receive({ type: 'bulk', entries: [
 			{ type: 'error', timestamp: '12:00:00', message: 'Windows stack', stackTrace: 'Player.Update () (at G:\\Game\\Assets\\Scripts\\Player.cs:42)' },
 			{ type: 'error', timestamp: '12:00:01', message: 'Forward stack', stackTrace: 'Enemy.Update () (at /game/Assets/Scripts/Enemy.cs:7)' },
 			{ type: 'log', timestamp: '12:00:02', message: 'Plain text a\\b' },
-			{ type: 'log', timestamp: '12:00:03', message: 'Different text a/b' }
+			{ type: 'log', timestamp: '12:00:03', message: 'Different text a/b' },
+			{ type: 'error', timestamp: '12:00:04', message: 'Windows package', stackTrace: 'Tool.Run () (at Packages\\com.game.tools\\Runtime\\Tool.cs:8)' },
+			{ type: 'error', timestamp: '12:00:05', message: 'Forward package', stackTrace: 'Kit.Run () (at Packages/com.game.kit/Runtime/Kit.cs:3)' }
 		] });
 		const search = controls.get('search'), copy = controls.get('copy');
 		const copyVisible = value => {
@@ -5286,6 +5288,9 @@ async function testConsolePanelLogic() {
 		assert.deepStrictEqual(copyVisible('Assets/Scripts/Player.cs'), ['Windows stack']);
 		assert.deepStrictEqual(copyVisible('assets\\scripts\\enemy.cs'), ['Forward stack']);
 		assert.deepStrictEqual(copyVisible('Assets\\Scripts'), ['Windows stack', 'Forward stack']);
+		assert.deepStrictEqual(copyVisible('Packages/com.game.tools/Runtime'), ['Windows package']);
+		assert.deepStrictEqual(copyVisible('packages\\com.game.kit\\runtime\\kit.cs'), ['Forward package']);
+		assert.deepStrictEqual(copyVisible('Packages\\com.game'), ['Windows package', 'Forward package']);
 		assert.deepStrictEqual(copyVisible('plain'), ['Plain text a\\b']);
 		assert.deepStrictEqual(copyVisible('a\\b'), ['Plain text a\\b']);
 		assert.deepStrictEqual(copyVisible('a/b'), ['Different text a/b']);
