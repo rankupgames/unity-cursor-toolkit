@@ -1,0 +1,127 @@
+{
+  "sourceRevision": "51b1e06b39318873807a0194bf7fdb6c6a26c8a1",
+  "editorVersion": "6000.6.9f1",
+  "editorRevision": "8c45277fb9c5",
+  "scriptingRuntime": "Mono",
+  "platform": "windows-x64",
+  "project": "CursorUnityTool",
+  "fixture": "Canonical package snapshot in a disposable project. PlaySessionMonitorProbe drives the registered session_monitor handler through MCPBridge in batch mode. Enter Play Mode options disabled, so Play performs a Mono domain reload.",
+  "playSession": {
+    "observedAt": "2026-11-30T04:57:43.923Z",
+    "exitCode": 0,
+    "normalExit": true,
+    "verified": [
+      "Monitor is disabled by default; capture before Play returns play_session_required",
+      "configure enabled:true starts a session on Play; session_reloading then session_resumed across the domain reload",
+      "Marker error gets its own error group and error snapshot; console match entityId equals the marker object entityId",
+      "compare session_start to error snapshot reports the marker as added; error snapshot to manual capture reports no added objects",
+      "Timeline lists started, reloading, resumed, error_observed, snapshot_captured and ended in order",
+      "After exit: endReason exiting_play, reloadObserved true, interrupted false, session.json and all snapshots persisted, profiler.json and console.json written, lastFailure empty"
+    ],
+    "samples": {
+      "snapshotCount": 5,
+      "errorGroups": 2,
+      "markerErrorSnapshot": "snapshot-0003",
+      "contextEvidence": "native_console_candidate_only",
+      "consoleMessageMatchCount": 1,
+      "errorCaptureDelayMilliseconds": 35.9992,
+      "errorSnapshotCaptureMilliseconds": 0.3065,
+      "addedChanges": 1,
+      "steadyChanges": 0
+    },
+    "environmentNoise": "One Unity-internal error group (UnityEditor.Search SearchDatabase ArgumentOutOfRangeException at startup) was drained before the marker and took snapshot-0002.",
+    "notCovered": [
+      "Native context instance id (contextInstanceId 0; 6000.6 reports objects by entityId)",
+      "Standalone players, macOS, CoreCLR"
+    ]
+  },
+  "profilerCapture": {
+    "observedAt": "2026-11-30T05:11:03.697Z",
+    "exitCode": 0,
+    "normalExit": true,
+    "fixture": "Same probe run; all playSession checks passed again. After the marker snapshot, the probe waits 120 Editor ticks in Play, then calls the registered profiler_snapshot handler. The sessions CLI runs after the Editor exits.",
+    "verified": [
+      "current in Play: mode play, isPlaying true, id play_*, at least one valid metric with samples and a non-zero max, console error groups present",
+      "saveSession by the real id writes the capture and transcript to saved; readSession returns the same id, capturedUtc, metric count and frame row count",
+      "readConsoleTranscript returns the same sessionId and capturedUtc, entryCount equals the capture consoleEntryCount, and holds the marker error",
+      "listSessions with includeSaved lists the id as saved",
+      "CLI list, read and console on the owned project: one saved id, read equals the saved file, transcript holds the marker",
+      "CLI export --include-console, then read and console with --project on the export: equal to the originals with only path fields cleared",
+      "CLI compare of the original and the export: same id, zero average delta for every recorded counter"
+    ],
+    "samples": {
+      "frameTimingRows": 119,
+      "hotFrames": 10,
+      "hotPaths": 25,
+      "bottleneck": "GC allocation pressure",
+      "consoleEntryCount": 3,
+      "consoleErrorGroupCount": 2,
+      "recordedCounters": [
+        "Main Thread",
+        "GC Allocated In Frame",
+        "GC Allocation In Frame Count",
+        "GC Reserved Memory",
+        "GC Used Memory",
+        "GC.Alloc",
+        "Mesh Memory",
+        "System Used Memory",
+        "Texture Memory",
+        "Total Reserved Memory"
+      ],
+      "counterSampleCount": 121,
+      "mainThreadAvgNanoseconds": 1697153.7,
+      "cpuFrameTimeAvgMs": 32.8,
+      "cpuMainThreadFrameTimeAvgMs": 0.342
+    },
+    "unavailable": [
+      "Render Thread counter: valid false, unit Unavailable, no samples (CLI status invalid)",
+      "gpuFrameTimeMs: no samples (CLI status missing); this batch-mode Editor run reported no GPU timing",
+      "cpuRenderThreadFrameTimeMs and cpuMainThreadPresentWaitTimeMs: recorded but always 0",
+      "frameTimingStatsEnabled false; CPU frame rows were still recorded",
+      "Mesh Memory: recorded but 0 (empty scene)"
+    ],
+    "environmentNoise": "Transcript holds the MCPBridge registration log and the same Unity-internal SearchDatabase ArgumentOutOfRangeException group as the playSession run.",
+    "notCovered": [
+      "Deep profiling, counter discovery, clearSessions and temp-session limits",
+      "Profiler timing values as performance claims: a single batch-mode sample window",
+      "GPU timing, standalone players, macOS, CoreCLR"
+    ]
+  },
+  "loadedScenes": {
+    "observedAt": "2026-11-30T05:30:03.980Z",
+    "exitCode": 0,
+    "normalExit": true,
+    "fixture": "Same probe run; all playSession and profilerCapture checks passed again. Before Play the probe saves Assets/UCTProofSaved.unity as the single scene. In Play it creates two unsaved scenes (one name holds quotes) and activates the last one.",
+    "verified": [
+      "current JSON: activeScene empty, loadedScenes in SceneManager order with exact name, path and isActive for the saved scene and both unsaved scenes",
+      "current markdown: the formatter activeScene line and loadedScenes block equal the JSON rows",
+      "After SetActiveScene on the saved scene, current markdown reports activeScene Assets/UCTProofSaved.unity and moves active:true to the saved row",
+      "The saved session file still holds the original capturedUtc, empty activeScene and original scene rows after the active scene change",
+      "CLI read of the saved session and CLI read of the exported copy return the same three scene rows and activeScene as the in-Editor capture"
+    ],
+    "samples": {
+      "loadedScenes": [
+        {
+          "name": "UCTProofSaved",
+          "path": "Assets/UCTProofSaved.unity",
+          "isActive": false
+        },
+        {
+          "name": "UCT Proof Runtime A",
+          "path": "",
+          "isActive": false
+        },
+        {
+          "name": "UCT Proof \"Runtime\" B",
+          "path": "",
+          "isActive": true
+        }
+      ]
+    },
+    "notCovered": [
+      "DontDestroyOnLoad scene, scene unload and scenes loaded from build settings",
+      "Active unsaved scene identity: activeScene is an empty path, so identity comes from the ordered rows",
+      "Standalone players, macOS, CoreCLR"
+    ]
+  }
+}
