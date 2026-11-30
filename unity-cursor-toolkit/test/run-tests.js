@@ -4962,6 +4962,27 @@ async function testConsolePanelLogic() {
 		assert.strictEqual(messages.length, 2);
 	});
 
+	test('Errors filter keeps asserts and exceptions while other filters stay exact', () => {
+		const { controls, messages, receive } = startConsoleWebview();
+		receive({ type: 'bulk', entries: [
+			{ type: 'error', timestamp: '12:00:00', message: 'Error entry' },
+			{ type: 'exception', timestamp: '12:00:01', message: 'Exception entry' },
+			{ type: 'assert', timestamp: '12:00:02', message: 'Assert entry' },
+			{ type: 'warning', timestamp: '12:00:03', message: 'Warning entry' },
+			{ type: 'log', timestamp: '12:00:04', message: 'Log entry' }
+		] });
+		const filter = controls.get('filter'), copy = controls.get('copy');
+		const copyVisible = value => {
+			filter.value = value;
+			filter.listeners.get('change')();
+			copy.listeners.get('click')();
+			return messages.at(-1).text.split('\n\n').map(line => line.split('] ').at(-1));
+		};
+		assert.deepStrictEqual(copyVisible('error'), ['Error entry', 'Exception entry', 'Assert entry']);
+		assert.deepStrictEqual(copyVisible('warning'), ['Warning entry']);
+		assert.deepStrictEqual(copyVisible('log'), ['Log entry']);
+	});
+
 	await testAsync('webview clear clears bridge entries', async () => {
 		const localEmitter = new MockEventEmitter();
 		const localBridge = new ConsoleBridge({ onMessage: localEmitter.event });

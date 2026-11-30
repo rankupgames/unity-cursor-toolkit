@@ -91,7 +91,7 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 		}
 
 		const entries = this.bridge.getEntries();
-		const errors = entries.filter((e) => e.type === 'error' || e.type === 'exception');
+		const errors = entries.filter((e) => e.type === 'error' || e.type === 'exception' || e.type === 'assert');
 		const warnings = entries.filter((e) => e.type === 'warning');
 		const recent = entries.slice(-10);
 
@@ -410,7 +410,7 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 
 		function entryIsVisible(el) {
 			var f = filterEl.value;
-			var typeMatch = f === 'all' || el.dataset.type === f || (f === 'error' && el.dataset.type === 'exception');
+			var typeMatch = f === 'all' || el.dataset.type === f || (f === 'error' && (el.dataset.type === 'exception' || el.dataset.type === 'assert'));
 			var searchMatch = searchTerm.length === 0 || (el.dataset.search || '').includes(searchTerm.toLowerCase());
 			return typeMatch && searchMatch;
 		}
