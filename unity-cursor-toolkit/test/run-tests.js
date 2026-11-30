@@ -4457,10 +4457,20 @@ async function testMetaManager() {
 		fs.mkdirSync(projectPath);
 		fs.writeFileSync(path.join(projectPath, '.cursorindexingignore'), 'custom\n');
 
-		await MetaManager.applyMetaExclusions(projectPath);
+		const origExistsSync = fs.existsSync;
+		fs.existsSync = () => false; // A concurrent creator wins after any existence check.
+		try {
+			await MetaManager.applyMetaExclusions(projectPath);
+		} finally {
+			fs.existsSync = origExistsSync;
+		}
 
 		const content = fs.readFileSync(path.join(projectPath, '.cursorindexingignore'), 'utf-8');
 		assert.strictEqual(content, 'custom\n', 'Should not overwrite existing');
+	});
+
+	await testAsync('applyMetaExclusions propagates ignore file errors other than an existing file', async () => {
+		await assert.rejects(MetaManager.applyMetaExclusions(path.join(tmpDir, 'missing-project')), { code: 'ENOENT' });
 	});
 
 	await testAsync('resolveMetaFile reads .meta file from workspace', async () => {
@@ -5005,7 +5015,7 @@ async function testConsolePanelLogic() {
 	await testAsync('snapshot lists asserts as errors and keeps Windows Assets\\ stack lines', async () => {
 		const localEmitter = new MockEventEmitter();
 		const localPanel = new ConsolePanelProvider(new ConsoleBridge({ onMessage: localEmitter.event }));
-		localEmitter.fire({ command: 'consoleEntry', payload: { command: 'consoleEntry', type: 'Assert', message: 'Health must be positive', stackTrace: 'UnityEngine.Debug:Assert (bool)\nPlayer:Hit () (at Assets\\Scripts\\Player.cs:12)', timestamp: '2026-01-01T12:00:00Z' } });
+		localEmitter.fire({ command: 'consoleEntry', payload: { command: 'consoleEntry', type: 'Assert', message: 'Health must be positive', stackTrace: 'UnityEngine.Debug:Assert (bool)\nPlayer:Hit () (at Assets\\Scripts\\Player.cs:12)\nTool:Run () (at Packages\\com.game.tools\\Tool.cs:4)\nCache:Run () (at ./Library/PackageCache/com.unity.x/Cache.cs:3)\nExternal:Run () (at /other/Packages/com.game.tools/External.cs:5)', timestamp: '2026-01-01T12:00:00Z' } });
 		localEmitter.fire({ command: 'consoleEntry', payload: { command: 'consoleEntry', type: 'Warning', message: 'Slow frame', stackTrace: 'UnityEngine.Debug:LogWarning (object)\nFrame:Tick () (at Assets\\Scripts\\Frame.cs:7)', timestamp: '2026-01-01T12:00:01Z' } });
 		let clipboardContent = '';
 		const origWrite = vscode.env.clipboard.writeText;
@@ -5016,9 +5026,11 @@ async function testConsolePanelLogic() {
 			vscode.env.clipboard.writeText = origWrite;
 		}
 		const [errorSection, warningSection] = clipboardContent.split('### Warnings');
-		assert.ok(errorSection.includes('### Errors (1)\n[ERROR] Health must be positive\n  -> Player:Hit () (at Assets\\Scripts\\Player.cs:12)\n'));
+		assert.ok(errorSection.includes('### Errors (1)\n[ERROR] Health must be positive\n  -> Player:Hit () (at Assets\\Scripts\\Player.cs:12)\n  -> Tool:Run () (at Packages\\com.game.tools\\Tool.cs:4)\n'));
 		assert.ok(warningSection.startsWith(' (1)\n[WARN] Slow frame\n  -> Frame:Tick () (at Assets\\Scripts\\Frame.cs:7)\n'));
 		assert.ok(!clipboardContent.includes('UnityEngine.Debug'));
+		assert.ok(!clipboardContent.includes('PackageCache'));
+		assert.ok(!clipboardContent.includes('External:Run'));
 	});
 
 	await testAsync('clear resets entries (verified via snapshot)', async () => {
@@ -5118,10 +5130,15 @@ async function testConsolePanelLogic() {
 		receive({ type: 'bulk', entries: [{
 			type: 'error', timestamp: '12:00:00', message: 'Assets/Scripts/Player Move.cs(19,7): error CS1002',
 			stackTrace: 'Player.Update () (at Assets/Scripts/Player.cs:42)'
+		}, {
+			type: 'error', timestamp: '12:00:01', message: 'Packages\\com.game.tools\\Runtime\\Tool.cs(5,3): error CS0103',
+			stackTrace: 'Tool.Run () (at Packages\\com.game.tools\\Runtime\\Tool.cs:8)\nCache.Run () (at ./Library/PackageCache/com.unity.x/Cache.cs:3)'
 		}] });
 		assert.deepStrictEqual(links.map(link => [link.href, link.dataset.path, link.dataset.line]), [
 			['#', 'Assets/Scripts/Player Move.cs', '19'],
-			['#', 'Assets/Scripts/Player.cs', '42']
+			['#', 'Assets/Scripts/Player.cs', '42'],
+			['#', 'Packages\\com.game.tools\\Runtime\\Tool.cs', '5'],
+			['#', 'Packages\\com.game.tools\\Runtime\\Tool.cs', '8']
 		]);
 		for (const link of links) {
 			let prevented = false;
@@ -5133,7 +5150,9 @@ async function testConsolePanelLogic() {
 		}
 		assert.deepStrictEqual(messages.slice(1), [
 			{ type: 'openFile', path: 'Assets/Scripts/Player Move.cs', line: 19 },
-			{ type: 'openFile', path: 'Assets/Scripts/Player.cs', line: 42 }
+			{ type: 'openFile', path: 'Assets/Scripts/Player.cs', line: 42 },
+			{ type: 'openFile', path: 'Packages\\com.game.tools\\Runtime\\Tool.cs', line: 5 },
+			{ type: 'openFile', path: 'Packages\\com.game.tools\\Runtime\\Tool.cs', line: 8 }
 		]);
 	});
 
@@ -5270,7 +5289,7 @@ async function testConsolePanelLogic() {
 		localBridge.dispose();
 	});
 
-	await testAsync('openFileAtLine rejects traversal paths', async () => {
+	await testAsync('openFileAtLine rejects traversal, absolute, and cache paths', async () => {
 		const origFolders = vscode.workspace.workspaceFolders;
 		const origOpenTextDocument = vscode.workspace.openTextDocument;
 		const openedPaths = [];
@@ -5284,10 +5303,19 @@ async function testConsolePanelLogic() {
 
 			await panel.openFileAtLine('Assets/../package.json', 1);
 			await panel.openFileAtLine('../Assets/Scripts/Player.cs', 1);
+			await panel.openFileAtLine('Packages/../package.json', 1);
+			await panel.openFileAtLine('Library/PackageCache/com.unity.x/Cache.cs', 1);
+			await panel.openFileAtLine('/workspace/Packages/com.game.tools/Tool.cs', 1);
+			await panel.openFileAtLine('/Packages/com.game.tools/Tool.cs', 1);
+			await panel.openFileAtLine('\\Assets\\Scripts\\Player.cs', 1);
 			assert.deepStrictEqual(openedPaths, []);
 
 			await panel.openFileAtLine('Assets/Scripts/Player.cs', 42);
-			assert.deepStrictEqual(openedPaths, [path.join('/workspace', 'Assets', 'Scripts', 'Player.cs')]);
+			await panel.openFileAtLine('Packages\\com.game.tools\\Tool.cs', 4);
+			assert.deepStrictEqual(openedPaths, [
+				path.join('/workspace', 'Assets', 'Scripts', 'Player.cs'),
+				path.join('/workspace', 'Packages', 'com.game.tools', 'Tool.cs')
+			]);
 		} finally {
 			vscode.workspace.openTextDocument = origOpenTextDocument;
 			vscode.workspace.workspaceFolders = origFolders;
@@ -5324,6 +5352,10 @@ async function testConsolePanelLogic() {
 			assert.deepStrictEqual(openedPaths, [linkedFile, linkedFile]);
 			assert.deepStrictEqual(selections, [[linkedFile, 41]]);
 			assert.deepStrictEqual(warnings, ['Could not open Assets/Scripts/Player.cs. Check the source path.']);
+
+			linkedFileExists = true;
+			await linkedPanel.handleWebviewMessage({ type: 'openFile', path: 'Packages/com.game.tools/Tool.cs', line: 4 });
+			assert.deepStrictEqual(selections.at(-1), [path.join(linkedRoot, 'Packages', 'com.game.tools', 'Tool.cs'), 3]);
 		} finally {
 			[vscode.workspace.workspaceFolders, vscode.workspace.openTextDocument,
 				vscode.window.showTextDocument, vscode.window.showWarningMessage] = originals;

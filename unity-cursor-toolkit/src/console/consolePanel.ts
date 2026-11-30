@@ -11,9 +11,9 @@ import * as path from 'path';
 import { ConsoleBridge } from './consoleBridge';
 import type { ConsoleEntry } from '../core/types';
 
-const STACK_SOURCE_LOCATION = /\(at (Assets[\\/][^:\r\n]+):(\d+)\)/g;
-const COMPILER_SOURCE_LOCATION = /^(Assets[\\/][^\r\n]+?)\((\d+),\d+\)(?=\s*:)/gm;
-const PROJECT_SOURCE_PATH = /Assets[\\/]/;
+const STACK_SOURCE_LOCATION = /\(at ((?:Assets|Packages)[\\/][^:\r\n]+):(\d+)\)/g;
+const COMPILER_SOURCE_LOCATION = /^((?:Assets|Packages)[\\/][^\r\n]+?)\((\d+),\d+\)(?=\s*:)/gm;
+const PROJECT_SOURCE_PATH = /Assets[\\/]|\(at Packages[\\/]/;
 
 export type UnityProfilerSnapshotProvider = () => Promise<string | null>;
 export type LinkedProjectPathProvider = () => string | undefined;
@@ -247,17 +247,12 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 	}
 
 	private getSafeWorkspaceRelativeSegments(filePath: string): string[] | null {
-		const normalizedPath = filePath.replace(/\\/g, '/').trim();
-		if (normalizedPath.length === 0) {
+		const segments = filePath.replace(/\\/g, '/').trim().split('/');
+		if ((segments[0] !== 'Assets' && segments[0] !== 'Packages') || segments.some((segment) => segment === '.' || segment === '..')) {
 			return null;
 		}
 
-		const segments = normalizedPath.split('/').filter((segment) => segment.length > 0);
-		if (segments[0] !== 'Assets' || segments.some((segment) => segment === '.' || segment === '..')) {
-			return null;
-		}
-
-		return segments;
+		return segments.filter((segment) => segment.length > 0);
 	}
 
 	private postEntry(entry: ConsoleEntry): void {

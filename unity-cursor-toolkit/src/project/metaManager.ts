@@ -33,8 +33,12 @@ export class MetaManager implements vscode.Disposable {
 		}
 
 		const ignoreFile = path.join(projectPath, '.cursorindexingignore');
-		if (fs.existsSync(ignoreFile) === false) {
-			await fs.promises.writeFile(ignoreFile, '*.meta\n', 'utf-8');
+		try {
+			await fs.promises.writeFile(ignoreFile, '*.meta\n', { encoding: 'utf-8', flag: 'wx' });
+		} catch (error: unknown) {
+			if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+				throw error;
+			}
 		}
 	}
 
