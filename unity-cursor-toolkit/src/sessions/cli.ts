@@ -7,11 +7,12 @@ import { DuplicateJsonFieldError, parseUniqueJson } from '../core/uniqueJson';
 
 type JsonObject = Record<string, unknown>;
 type Rule = (value: unknown) => boolean;
-type ErrorCode = 'invalid_arguments' | 'not_found' | 'unsafe_path' | 'too_large' | 'invalid_artifact' | 'read_failed';
+type ErrorCode = 'invalid_arguments' | 'not_found' | 'unsafe_path' | 'too_large' | 'invalid_artifact' | 'read_failed' | 'output_exists';
 const MAX_BYTES = 64 * 1024 * 1024; // Matches the recorder's temporary artifact budget.
 const SESSION_ROOT = ['Library', 'UnityCursorToolkit', 'ProfilerSessions'];
 const USAGE = 'Usage: sessions <list|read|console> --project <Unity-project> [--scope saved|temp] [--id <session-id>]\n'
 	+ '       sessions compare --project <Unity-project> --id <before-id> --other-id <after-id> [--other-project <Unity-project>]\n'
+	+ '       sessions export --project <Unity-project> --id <session-id> --out <new-folder> [--include-console]\n'
 	+ 'Default scope: saved. Clipboard captures use temp until explicitly saved. Output is JSON.\n';
 const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const FRAME_TIMINGS = ['cpuFrameTimeMs', 'gpuFrameTimeMs', 'cpuMainThreadFrameTimeMs',
@@ -64,17 +65,28 @@ const transcriptRule = shape({ sessionId: nonempty, startedUtc: timestamp, captu
 	entries: array(shape({ index: count, key: nonempty, type: logType, timestampUtc: timestamp, elapsedMs: finite })),
 	groups: dictionary(group), errorGroups: dictionary(errorGroup) });
 
-function parseOptions(argv: string[]): { action: string; project: string; scope: string; id?: string; otherId?: string; otherProject?: string } {
+type Options = {
+	action: string; project: string; scope: string; id?: string; otherId?: string; otherProject?: string; out?: string; includeConsole: boolean;
+};
+
+function parseOptions(argv: string[]): Options {
 	const [action, ...args] = argv;
-	if (!['list', 'read', 'console', 'compare'].includes(action) || args.length % 2 !== 0) {
+	if (!['list', 'read', 'console', 'compare', 'export'].includes(action)) {
 		throw new SessionError('invalid_arguments', USAGE.trim());
 	}
 	const keys = ['--project', '--scope', '--id'];
 	if (action === 'compare') keys.push('--other-id', '--other-project');
+	if (action === 'export') keys.push('--out');
 	const values = new Map<string, string>();
-	for (let index = 0; index < args.length; index += 2) {
-		const key = args[index], value = args[index + 1];
-		if (!keys.includes(key) || values.has(key) || !value.trim() || value.startsWith('--')) {
+	let includeConsole = false;
+	for (let index = 0; index < args.length; index++) {
+		const key = args[index];
+		if (action === 'export' && key === '--include-console' && !includeConsole) {
+			includeConsole = true;
+			continue;
+		}
+		const value = args[++index];
+		if (!keys.includes(key) || values.has(key) || !value?.trim() || value.startsWith('--')) {
 			throw new SessionError('invalid_arguments', 'Options must be known, unique, and have a nonempty value.');
 		}
 		values.set(key, value);
@@ -87,7 +99,11 @@ function parseOptions(argv: string[]): { action: string; project: string; scope:
 	if (action === 'compare' && (scope !== 'saved' || !otherId || !SESSION_ID.test(otherId))) {
 		throw new SessionError('invalid_arguments', 'Compare requires two saved capture IDs in --id and --other-id.');
 	}
-	return { action, project, scope, id, otherId, otherProject };
+	const out = values.get('--out');
+	if (action === 'export' && (scope !== 'saved' || !out)) {
+		throw new SessionError('invalid_arguments', 'Export requires one saved capture ID and a new --out folder.');
+	}
+	return { action, project, scope, id, otherId, otherProject, out, includeConsole };
 }
 
 function isWithin(root: string, candidate: string): boolean {
@@ -275,6 +291,55 @@ async function loadSession(directory: string, id: string): Promise<JsonObject> {
 	return session;
 }
 
+async function loadTranscript(directory: string, session: JsonObject): Promise<JsonObject> {
+	// Persisted absolute paths are historical metadata, never read destinations.
+	const transcript = await readObject(await artifactPath(directory, session.id + '.console.json'));
+	validateTranscript(transcript, session);
+	return transcript;
+}
+
+/** Copy one validated saved capture into a new folder that uses the saved-session layout. */
+async function exportSession(directory: string, session: JsonObject, out: string, includeConsole: boolean): Promise<JsonObject> {
+	const id = session.id as string;
+	indexMetrics(session.metrics as Metric[]).forEach(metric => summarizeMetric(metric));
+	FRAME_TIMINGS.forEach(name => summarizeFrames(session.frameTimings as FrameTiming[], name));
+	// Source-machine paths are cleared; readers locate the companion transcript by ID.
+	const artifacts: Array<[string, JsonObject]> = [[id + '.json', { ...session, sessionPath: '', consoleTranscriptPath: '' }]];
+	if (includeConsole) artifacts.push([id + '.console.json', { ...await loadTranscript(directory, session), transcriptPath: '' }]);
+	const target = path.resolve(out), name = path.basename(target);
+	const parent = await fs.realpath(path.dirname(target)).catch(() => {
+		throw new SessionError('not_found', 'The parent folder of --out must exist.');
+	});
+	if (!name || !(await fs.stat(parent)).isDirectory()) throw new SessionError('invalid_arguments', 'Choose a new folder for --out.');
+	const destination = path.join(parent, name);
+	if (isWithin(path.dirname(directory), destination)) {
+		throw new SessionError('unsafe_path', 'Choose an --out folder outside the project session storage.');
+	}
+	const staging = await fs.mkdtemp(path.join(parent, '.' + name + '.export-'));
+	try {
+		const storage = path.join(staging, ...SESSION_ROOT, 'saved');
+		await fs.mkdir(storage, { recursive: true });
+		for (const [file, value] of artifacts) {
+			await fs.writeFile(path.join(storage, file), JSON.stringify(value), { flag: 'wx' });
+		}
+		const copy = await loadSession(storage, id);
+		if (includeConsole) await loadTranscript(storage, copy);
+		// Claim the output exclusively before publishing the complete Library directory.
+		await fs.mkdir(destination).catch((error: NodeJS.ErrnoException) => {
+			if (error.code === 'EEXIST') throw new SessionError('output_exists', 'The --out folder already exists. Choose a new folder.');
+			throw error;
+		});
+		const [library] = SESSION_ROOT;
+		await fs.rename(path.join(staging, library), path.join(destination, library)).catch(async (error: unknown) => {
+			await fs.rmdir(destination);
+			throw error;
+		});
+	} finally {
+		await fs.rm(staging, { recursive: true, force: true });
+	}
+	return { success: true, id, exportPath: destination, includesConsole: includeConsole };
+}
+
 async function execute(argv: string[]): Promise<JsonObject> {
 	const options = parseOptions(argv);
 	const directory = await scopeDirectory(options.project, options.scope);
@@ -296,10 +361,8 @@ async function execute(argv: string[]): Promise<JsonObject> {
 		const other = otherDirectory === directory && otherId === id ? session : await loadSession(otherDirectory, otherId);
 		return { success: true, comparison: compareSessions(session, other) };
 	}
-	// Persisted absolute paths are historical metadata, never read destinations.
-	const consoleTranscript = await readObject(await artifactPath(directory, id + '.console.json'));
-	validateTranscript(consoleTranscript, session);
-	return { success: true, id, consoleTranscript };
+	if (options.action === 'export') return exportSession(directory, session, options.out!, options.includeConsole);
+	return { success: true, id, consoleTranscript: await loadTranscript(directory, session) };
 }
 
 if (process.argv.length === 3 && process.argv[2] === '--help') {

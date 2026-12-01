@@ -211,7 +211,8 @@ The runner creates a disposable project and prints the evidence directory. Each
 case keeps its request, outcome, Unity log, and any result together. The outcome
 uses paths relative to the case directory after the owned processes exit. The
 runner checks invalid input, oversized results, timeout, cancellation after command
-entry, and a repeat scan.
+entry, and a repeat scan. The top-level `observation.json` records `passed: true`
+after every check, or `passed: false` with the failed case, error, and completed cases.
 
 ## Project Integration Checklist
 

@@ -92,6 +92,17 @@ Use `list --project "<Unity project>"` with the same entrypoint to find capture 
 The comparison reports sample counts, timing and counter changes, and missing data.
 It reads both captures without starting Unity or changing either file.
 
+To share one saved capture, export it to a new folder:
+
+```bash
+node out/sessions/cli.js export --project "<Unity project>" --id "<ID>" --out "<new folder>" --include-console
+```
+
+Omit `--include-console` to export only the profiler data. The export validates
+the capture, refuses an existing folder, and clears stored capture paths.
+Console text is included as recorded. Pass the exported folder as `--project`
+to `read`, `console`, `list`, or `compare` on any machine.
+
 ## Packaging
 
 ```bash
@@ -106,7 +117,7 @@ GitHub Actions builds separate VS Code Marketplace and OpenVSX artifacts. Publis
 
 - Console webviews use nonce-based CSP for scripts and styles.
 - Console payloads are normalized before they are stored, filtered, copied, or sent to chat.
-- Clickable stack traces and `.meta` resolution reject paths that escape the active workspace.
+- Console source links resolve `Assets/` and `Packages/` paths relative to the linked Unity project. With no project linked, they use the workspace folders. `.meta` resolution rejects paths that escape the active workspace.
 - TCP attach requires the Unity package to answer the toolkit ping/pong handshake; update `com.rankupgames.unity-cursor-toolkit` if Unity is running but attach reports an older package.
 - The standalone MCP server supports read-only mode and dry-run previews for mutating Unity tools.
 - Dependency audits are part of `npm run validate` and the GitHub Actions workflows.

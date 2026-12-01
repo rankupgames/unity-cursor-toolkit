@@ -72,6 +72,7 @@ const vscode = {
 			update: async () => {}
 		}),
 		workspaceFolders: null,
+		textDocuments: [],
 		onDidChangeConfiguration: () => ({ dispose() {} }),
 		createFileSystemWatcher: (globPattern) => {
 			_lastCreatedWatcher = createMockFileSystemWatcher(globPattern);
@@ -118,10 +119,13 @@ const vscode = {
 		registerDebugConfigurationProvider: () => ({ dispose() {} }),
 		startDebugging: async () => false
 	},
-	Uri: {
-		file: (p) => ({ fsPath: p, toString: () => `file://${p}` }),
-		parse: (s) => ({ fsPath: s.replace('file://', ''), toString: () => s }),
-		joinPath: (base, ...parts) => ({ fsPath: path.join(base.fsPath, ...parts) })
+	Uri: class {
+		constructor(fsPath) { this.fsPath = fsPath; }
+		get scheme() { return 'file'; }
+		toString() { return 'file://' + this.fsPath; }
+		static file(fsPath) { return new this(fsPath); }
+		static parse(value) { return this.file(value.replace('file://', '')); }
+		static joinPath(base, ...parts) { return this.file(path.join(base.fsPath, ...parts)); }
 	},
 	StatusBarAlignment: { Left: 1, Right: 2 },
 	ThemeColor: class { constructor(id) { this.id = id; } },
@@ -554,9 +558,11 @@ async function testRuntimeConsumers() {
 		const originalProvider = vscode.debug.registerDebugConfigurationProvider;
 		const originalStart = vscode.debug.startDebugging;
 		const originalError = vscode.window.showErrorMessage;
+		const originalWarning = vscode.window.showWarningMessage;
 		const originalFolder = vscode.workspace.getWorkspaceFolder;
+		const originalDocuments = vscode.workspace.textDocuments;
 		const originalMkdir = fs.promises.mkdir;
-		const commands = new Map(), started = [], errors = [];
+		const commands = new Map(), started = [], errors = [], warnings = [];
 		let provider;
 		let linkedProject = tmpDir;
 		const launchPath = path.join(tmpDir, '.vscode', 'launch.json');
@@ -566,6 +572,7 @@ async function testRuntimeConsumers() {
 		vscode.debug.startDebugging = async (...args) => { started.push(args); return true; };
 		vscode.workspace.getWorkspaceFolder = uri => uri.fsPath === tmpDir ? { uri } : undefined;
 		vscode.window.showErrorMessage = async message => errors.push(message);
+		vscode.window.showWarningMessage = async message => warnings.push(message);
 		try {
 			await module.activate({
 				connectionManager: conn,
@@ -603,6 +610,28 @@ async function testRuntimeConsumers() {
 			assert.strictEqual(started[0][1], editorConfig.name);
 			assert.strictEqual((await provider.resolveDebugConfiguration(undefined, { ...editorConfig })).debugPort, 56000);
 			assert.strictEqual(JSON.parse(fs.readFileSync(launchPath, 'utf8')).configurations[0].name, editorConfig.name);
+
+			const saved = '{ "configurations": [] }';
+			fs.writeFileSync(launchPath, saved);
+			const launchDocument = { uri: { scheme: 'file', fsPath: launchPath }, isDirty: true };
+			const otherLaunchDocument = { uri: { scheme: 'file', fsPath: path.join(tmpDir, 'other', '.vscode', 'launch.json') }, isDirty: true };
+			vscode.workspace.textDocuments = [launchDocument, otherLaunchDocument];
+			conn.disconnect();
+			conn.acceptProjectInfo({ runtime: { isCoreCLR: false, hasDomainReload: true } }, tmpDir);
+			assert.strictEqual(fs.readFileSync(launchPath, 'utf8'), saved, 'Automatic setup must keep the saved file intact while it has unsaved edits');
+			assert.deepStrictEqual(warnings, [], 'Automatic setup must defer silently');
+			await attach();
+			assert.strictEqual(started.length, 1, 'Attach must wait for the launch file to be saved');
+			assert.strictEqual(fs.readFileSync(launchPath, 'utf8'), saved);
+			assert.match(warnings.pop() ?? '', /Save or revert.*\.vscode\/launch\.json/);
+
+			const savedEdits = '{ "configurations": [{ "name": "Custom", "type": "node", "request": "launch" }] }';
+			fs.writeFileSync(launchPath, savedEdits);
+			launchDocument.isDirty = false;
+			await attach();
+			assert.strictEqual(started.length, 2);
+			assert.deepStrictEqual(JSON.parse(fs.readFileSync(launchPath, 'utf8')).configurations.map(config => config.name),
+				['Custom', editorConfig.name, 'Attach to Unity Player']);
 		} finally {
 			await module.deactivate();
 			conn.dispose();
@@ -610,7 +639,9 @@ async function testRuntimeConsumers() {
 			vscode.debug.registerDebugConfigurationProvider = originalProvider;
 			vscode.debug.startDebugging = originalStart;
 			vscode.window.showErrorMessage = originalError;
+			vscode.window.showWarningMessage = originalWarning;
 			vscode.workspace.getWorkspaceFolder = originalFolder;
+			vscode.workspace.textDocuments = originalDocuments;
 			fs.promises.mkdir = originalMkdir;
 			assert.strictEqual(path.dirname(tmpDir), fs.realpathSync(os.tmpdir()));
 			assert.ok(path.basename(tmpDir).startsWith('uct-debug-project-'));
@@ -4268,6 +4299,137 @@ function testCsprojGenerator() {
 }
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// project/folderTemplates.ts
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+async function testFolderTemplates() {
+	console.log('\n── project/folderTemplates.ts ──');
+	const { pickAndGenerateTemplate } = require(path.join(outDir, 'project', 'folderTemplates'));
+	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-folder-templates-'));
+	const original = {
+		folders: vscode.workspace.workspaceFolders,
+		quickPick: vscode.window.showQuickPick,
+		folderPick: vscode.window.showWorkspaceFolderPick,
+		warning: vscode.window.showWarningMessage,
+		error: vscode.window.showErrorMessage
+	};
+	const folder = name => {
+		const root = path.join(tmpDir, name);
+		fs.mkdirSync(root, { recursive: true });
+		return { uri: vscode.Uri.file(root), name };
+	};
+	const generated = root => fs.existsSync(path.join(root, 'Assets', 'Scripts'));
+	const run = async ({ folders, linked, template = 'Standard', pickFolder, onTemplatePick }) => {
+		const prompts = [], warnings = [], errors = [];
+		vscode.workspace.workspaceFolders = folders;
+		vscode.window.showWorkspaceFolderPick = async () => { prompts.push('folder'); return pickFolder; };
+		vscode.window.showQuickPick = async items => {
+			prompts.push('template');
+			onTemplatePick?.();
+			return items.find(item => item.label === template);
+		};
+		vscode.window.showWarningMessage = async message => { warnings.push(message); };
+		vscode.window.showErrorMessage = async message => { errors.push(message); };
+		await pickAndGenerateTemplate(() => linked.current);
+		return { prompts, warnings, errors };
+	};
+
+	try {
+		await testAsync('folder structure targets the linked nested Unity project', async () => {
+			const workspace = folder('linked-workspace');
+			const project = path.join(workspace.uri.fsPath, 'Game');
+			fs.mkdirSync(path.join(project, 'Assets'), { recursive: true });
+			const { prompts } = await run({ folders: [workspace, folder('linked-other')], linked: { current: project } });
+			assert.deepStrictEqual(prompts, ['template']);
+			assert.ok(generated(project));
+			assert.ok(!generated(workspace.uri.fsPath));
+		});
+
+		await testAsync('folder structure uses the only workspace folder when unlinked', async () => {
+			const only = folder('single');
+			const { prompts } = await run({ folders: [only], linked: {} });
+			assert.deepStrictEqual(prompts, ['template']);
+			assert.ok(generated(only.uri.fsPath));
+		});
+
+		await testAsync('folder structure requires a target choice for several unlinked folders', async () => {
+			const first = folder('multi-first'), second = folder('multi-second');
+			const { prompts } = await run({ folders: [first, second], linked: {}, pickFolder: second });
+			assert.deepStrictEqual(prompts, ['folder', 'template']);
+			assert.ok(generated(second.uri.fsPath));
+			assert.ok(!generated(first.uri.fsPath));
+		});
+
+		await testAsync('cancelled folder structure prompts write nothing', async () => {
+			const first = folder('cancel-first'), second = folder('cancel-second');
+			const folderCancel = await run({ folders: [first, second], linked: {}, pickFolder: undefined });
+			assert.deepStrictEqual(folderCancel.prompts, ['folder']);
+			await run({ folders: [first], linked: {}, template: 'Missing' });
+			assert.ok(!generated(first.uri.fsPath));
+			assert.ok(!generated(second.uri.fsPath));
+		});
+
+		await testAsync('folder structure refuses a project relink before writing folders', async () => {
+			const before = folder('relink-before'), after = folder('relink-after');
+			const linked = { current: before.uri.fsPath };
+			const relinked = await run({ folders: [before, after], linked, onTemplatePick: () => { linked.current = after.uri.fsPath; } });
+			const unlinked = { current: undefined };
+			const newlyLinked = await run({ folders: [before, after], linked: unlinked, pickFolder: before, onTemplatePick: () => { unlinked.current = after.uri.fsPath; } });
+			const originalStat = fs.promises.stat;
+			linked.current = before.uri.fsPath;
+			fs.promises.stat = async (file, ...args) => {
+				if (file === path.join(before.uri.fsPath, 'Assets')) linked.current = after.uri.fsPath;
+				return originalStat(file, ...args);
+			};
+			let relinkedDuringCheck;
+			try {
+				relinkedDuringCheck = await run({ folders: [before, after], linked });
+			} finally {
+				fs.promises.stat = originalStat;
+			}
+			assert.deepStrictEqual([...relinked.warnings, ...newlyLinked.warnings, ...relinkedDuringCheck.warnings],
+				Array(3).fill('Linked Unity project changed. Run Generate Folder Structure again.'));
+			assert.ok(!generated(before.uri.fsPath));
+			assert.ok(!generated(after.uri.fsPath));
+		});
+
+		await testAsync('folder structure reports file conflicts before creating any folder', async () => {
+			const only = folder('conflict');
+			const root = only.uri.fsPath;
+			fs.mkdirSync(path.join(root, 'Assets', 'Audio'), { recursive: true });
+			fs.writeFileSync(path.join(root, 'Assets', 'Scripts'), 'file');
+			fs.writeFileSync(path.join(root, 'Assets', 'Audio', 'SFX'), 'file');
+			fs.writeFileSync(path.join(root, 'Assets', 'Plugins'), 'file');
+			const { errors } = await run({ folders: [only], linked: {} });
+			assert.deepStrictEqual(errors, ['Cannot generate the Standard template. Files block '
+				+ 'Assets/Scripts, Assets/Audio/SFX, Assets/Plugins. Move or rename the files, then run Generate Folder Structure again.']);
+			assert.deepStrictEqual(fs.readdirSync(path.join(root, 'Assets')).sort(), ['Audio', 'Plugins', 'Scripts']);
+			assert.deepStrictEqual(fs.readdirSync(path.join(root, 'Assets', 'Audio')), ['SFX']);
+
+			fs.rmSync(path.join(root, 'Assets'), { recursive: true });
+			fs.mkdirSync(path.join(root, 'Assets', 'Scripts'), { recursive: true });
+			const infos = [];
+			const originalInfo = vscode.window.showInformationMessage;
+			vscode.window.showInformationMessage = async message => { infos.push(message); };
+			try {
+				assert.deepStrictEqual((await run({ folders: [only], linked: {} })).errors, []);
+			} finally {
+				vscode.window.showInformationMessage = originalInfo;
+			}
+			assert.deepStrictEqual(infos, ['Generated Standard template: 13 folders created.']);
+			assert.ok(fs.statSync(path.join(root, 'Assets', 'Audio', 'SFX')).isDirectory());
+		});
+	} finally {
+		vscode.workspace.workspaceFolders = original.folders;
+		vscode.window.showQuickPick = original.quickPick;
+		vscode.window.showWorkspaceFolderPick = original.folderPick;
+		vscode.window.showWarningMessage = original.warning;
+		vscode.window.showErrorMessage = original.error;
+		fs.rmSync(tmpDir, { recursive: true, force: true });
+	}
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 // project/metaManager.ts
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
@@ -4295,10 +4457,20 @@ async function testMetaManager() {
 		fs.mkdirSync(projectPath);
 		fs.writeFileSync(path.join(projectPath, '.cursorindexingignore'), 'custom\n');
 
-		await MetaManager.applyMetaExclusions(projectPath);
+		const origExistsSync = fs.existsSync;
+		fs.existsSync = () => false; // A concurrent creator wins after any existence check.
+		try {
+			await MetaManager.applyMetaExclusions(projectPath);
+		} finally {
+			fs.existsSync = origExistsSync;
+		}
 
 		const content = fs.readFileSync(path.join(projectPath, '.cursorindexingignore'), 'utf-8');
 		assert.strictEqual(content, 'custom\n', 'Should not overwrite existing');
+	});
+
+	await testAsync('applyMetaExclusions propagates ignore file errors other than an existing file', async () => {
+		await assert.rejects(MetaManager.applyMetaExclusions(path.join(tmpDir, 'missing-project')), { code: 'ENOENT' });
 	});
 
 	await testAsync('resolveMetaFile reads .meta file from workspace', async () => {
@@ -4349,6 +4521,52 @@ async function testMetaManager() {
 		assert.strictEqual(content, null);
 		manager.dispose();
 		vscode.workspace.workspaceFolders = origFolders;
+	});
+
+	await testAsync('Resolve Meta File prompt reads typed paths from the linked nested Unity project', async () => {
+		const workspacePath = path.join(tmpDir, 'linked-workspace');
+		const projectPath = path.join(workspacePath, 'Game');
+		fs.mkdirSync(path.join(projectPath, 'Assets'), { recursive: true });
+		fs.mkdirSync(path.join(workspacePath, 'Assets'), { recursive: true });
+		fs.writeFileSync(path.join(projectPath, 'Assets', 'Player.cs.meta'), 'guid: linked\n');
+		fs.writeFileSync(path.join(workspacePath, 'Assets', 'Player.cs.meta'), 'guid: workspace\n');
+		fs.writeFileSync(path.join(workspacePath, 'Assets', 'Outside.cs.meta'), 'guid: outside-linked\n');
+		const originals = [vscode.workspace.workspaceFolders, vscode.window.showInputBox, vscode.window.showWarningMessage, vscode.workspace.openTextDocument];
+		const linked = { current: projectPath };
+		const opened = [], warnings = [];
+		let typed = '', onPrompt;
+		vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(workspacePath), name: 'test' }];
+		vscode.window.showInputBox = async () => { onPrompt?.(); return typed; };
+		vscode.window.showWarningMessage = async message => { warnings.push(message); };
+		vscode.workspace.openTextDocument = async options => { opened.push(options.content); return {}; };
+		const manager = new MetaManager(() => linked.current);
+		const resolve = async (value, asset) => { typed = value; await manager.resolveMetaInteractive(asset); };
+		try {
+			await resolve('Assets/Player.cs');
+			await resolve(path.join(workspacePath, 'Assets', 'Player.cs'));
+			await resolve(undefined, vscode.Uri.file(path.join(workspacePath, 'Assets', 'Player.cs')));
+			assert.deepStrictEqual(opened, ['guid: linked\n', 'guid: workspace\n', 'guid: workspace\n']);
+			assert.deepStrictEqual(warnings, []);
+
+			await resolve('Assets/Outside.cs');
+			await resolve('../Assets/Outside.cs');
+			onPrompt = () => { linked.current = workspacePath; };
+			await resolve('Assets/Player.cs');
+			onPrompt = undefined;
+			assert.strictEqual(opened.length, 3);
+			assert.deepStrictEqual(warnings, [
+				'Meta file not found for: Assets/Outside.cs',
+				'Meta file not found for: ../Assets/Outside.cs',
+				'Linked Unity project changed. Run Resolve Meta File again.'
+			]);
+
+			linked.current = undefined;
+			await resolve('Assets/Outside.cs');
+			assert.strictEqual(opened.at(-1), 'guid: outside-linked\n');
+		} finally {
+			manager.dispose();
+			[vscode.workspace.workspaceFolders, vscode.window.showInputBox, vscode.window.showWarningMessage, vscode.workspace.openTextDocument] = originals;
+		}
 	});
 
 	await testAsync('handleAssetDeleted removes companion .meta file', async () => {
@@ -4612,6 +4830,54 @@ async function testProjectHandler() {
 		assert.strictEqual(getCurrentProjectUri(), undefined);
 	});
 
+	await testAsync('Explorer previews metadata for the selected workspace asset and the palette still prompts', async () => {
+		const { ProjectModule } = require(path.join(outDir, 'project', 'index'));
+		const manifest = require('../package.json');
+		const commandId = 'unity-cursor-toolkit.resolveMeta';
+		assert.ok(manifest.contributes.menus['explorer/context'].some(item => item.command === commandId));
+
+		const assetPath = path.join('Assets', 'Player Settings.asset');
+		const folders = ['first', 'second'].map(name => {
+			const root = path.join(tmpDir, name);
+			const asset = path.join(root, assetPath);
+			fs.mkdirSync(path.dirname(asset), { recursive: true });
+			fs.writeFileSync(asset, '');
+			fs.writeFileSync(asset + '.meta', 'guid: ' + name);
+			return { uri: vscode.Uri.file(root) };
+		});
+		const originalFolders = vscode.workspace.workspaceFolders;
+		const originalInput = vscode.window.showInputBox;
+		const originalShow = vscode.window.showTextDocument;
+		const commands = new Map();
+		const previews = [];
+		let prompts = 0;
+		const projectModule = new ProjectModule();
+		vscode.workspace.workspaceFolders = folders;
+		vscode.window.showInputBox = async () => { prompts++; return assetPath; };
+		vscode.window.showTextDocument = async (document, options) => previews.push([document.getText(), options.preview]);
+		try {
+			await projectModule.activate({
+				extensionContext: createMockExtensionContext(tmpDir),
+				registerCommand: (name, run) => commands.set(name, run),
+				registerToolProvider() {},
+				registerStatusBarContributor() {}
+			});
+			const resolveMeta = commands.get(commandId);
+			await resolveMeta(vscode.Uri.joinPath(folders[1].uri, assetPath));
+			assert.deepStrictEqual(previews, [['guid: second', true]]);
+			assert.strictEqual(prompts, 0);
+
+			await resolveMeta();
+			assert.strictEqual(prompts, 1);
+			assert.deepStrictEqual(previews[1], ['guid: first', true]);
+		} finally {
+			await projectModule.deactivate();
+			vscode.workspace.workspaceFolders = originalFolders;
+			vscode.window.showInputBox = originalInput;
+			vscode.window.showTextDocument = originalShow;
+		}
+	});
+
 	fs.rmSync(tmpDir, { recursive: true, force: true });
 }
 
@@ -4746,6 +5012,27 @@ async function testConsolePanelLogic() {
 		vscode.env.clipboard.writeText = origWrite;
 	});
 
+	await testAsync('snapshot lists asserts as errors and keeps Windows Assets\\ stack lines', async () => {
+		const localEmitter = new MockEventEmitter();
+		const localPanel = new ConsolePanelProvider(new ConsoleBridge({ onMessage: localEmitter.event }));
+		localEmitter.fire({ command: 'consoleEntry', payload: { command: 'consoleEntry', type: 'Assert', message: 'Health must be positive', stackTrace: 'UnityEngine.Debug:Assert (bool)\nPlayer:Hit () (at Assets\\Scripts\\Player.cs:12)\nTool:Run () (at Packages\\com.game.tools\\Tool.cs:4)\nCache:Run () (at ./Library/PackageCache/com.unity.x/Cache.cs:3)\nExternal:Run () (at /other/Packages/com.game.tools/External.cs:5)', timestamp: '2026-01-01T12:00:00Z' } });
+		localEmitter.fire({ command: 'consoleEntry', payload: { command: 'consoleEntry', type: 'Warning', message: 'Slow frame', stackTrace: 'UnityEngine.Debug:LogWarning (object)\nFrame:Tick () (at Assets\\Scripts\\Frame.cs:7)', timestamp: '2026-01-01T12:00:01Z' } });
+		let clipboardContent = '';
+		const origWrite = vscode.env.clipboard.writeText;
+		vscode.env.clipboard.writeText = async (text) => { clipboardContent = text; };
+		try {
+			await localPanel.snapshot();
+		} finally {
+			vscode.env.clipboard.writeText = origWrite;
+		}
+		const [errorSection, warningSection] = clipboardContent.split('### Warnings');
+		assert.ok(errorSection.includes('### Errors (1)\n[ERROR] Health must be positive\n  -> Player:Hit () (at Assets\\Scripts\\Player.cs:12)\n  -> Tool:Run () (at Packages\\com.game.tools\\Tool.cs:4)\n'));
+		assert.ok(warningSection.startsWith(' (1)\n[WARN] Slow frame\n  -> Frame:Tick () (at Assets\\Scripts\\Frame.cs:7)\n'));
+		assert.ok(!clipboardContent.includes('UnityEngine.Debug'));
+		assert.ok(!clipboardContent.includes('PackageCache'));
+		assert.ok(!clipboardContent.includes('External:Run'));
+	});
+
 	await testAsync('clear resets entries (verified via snapshot)', async () => {
 		let beforeClear = '';
 		const origWrite = vscode.env.clipboard.writeText;
@@ -4802,6 +5089,191 @@ async function testConsolePanelLogic() {
 		assert.ok(!addEntryBody.includes('applyFilter();'), 'Streaming one entry must not rescan the entire DOM');
 	});
 
+	function startConsoleWebview() {
+		const controls = new Map(), links = [], messages = [], windowHandlers = new Map();
+		function createElement(tag) {
+			const children = [];
+			const node = {
+				dataset: {}, style: {}, listeners: new Map(),
+				addEventListener(event, run) { this.listeners.set(event, run); },
+				appendChild(child) { children.push(child); },
+				querySelectorAll() { return children; },
+				set innerHTML(value) { this.html = value; children.length = 0; },
+				get innerHTML() { return this.html; },
+				set textContent(value) {
+					this.html = String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+				},
+				get outerHTML() { return '<' + tag + '>' + this.html + '</' + tag + '>'; }
+			};
+			if (tag === 'a') links.push(node);
+			return node;
+		}
+		for (const id of ['log-area', 'count', 'copy', 'filter', 'search', 'clear', 'chat']) {
+			controls.set(id, createElement('div'));
+		}
+		controls.get('filter').value = 'all';
+		controls.get('search').value = '';
+		const html = panel.getHtml({ cspSource: 'vscode-webview:' });
+		const script = html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1];
+		require('vm').runInNewContext(script, {
+			document: { getElementById: id => controls.get(id), createElement },
+			window: { addEventListener: (name, run) => windowHandlers.set(name, run) },
+			acquireVsCodeApi: () => ({ postMessage: message => messages.push({ ...message }) }),
+			setTimeout: run => run(), clearTimeout() {}
+		});
+		const receive = data => windowHandlers.get('message')({ data });
+		return { controls, links, messages, receive };
+	}
+
+	test('compiler diagnostics and stack traces open their source lines from the Console', () => {
+		const { controls, links, messages, receive } = startConsoleWebview();
+		receive({ type: 'bulk', entries: [{
+			type: 'error', timestamp: '12:00:00', message: 'Assets/Scripts/Player Move.cs(19,7): error CS1002',
+			stackTrace: 'Player.Update () (at Assets/Scripts/Player.cs:42)'
+		}, {
+			type: 'error', timestamp: '12:00:01', message: 'Packages\\com.game.tools\\Runtime\\Tool.cs(5,3): error CS0103',
+			stackTrace: 'Tool.Run () (at Packages\\com.game.tools\\Runtime\\Tool.cs:8)\nCache.Run () (at ./Library/PackageCache/com.unity.x/Cache.cs:3)'
+		}] });
+		assert.deepStrictEqual(links.map(link => [link.href, link.dataset.path, link.dataset.line]), [
+			['#', 'Assets/Scripts/Player Move.cs', '19'],
+			['#', 'Assets/Scripts/Player.cs', '42'],
+			['#', 'Packages\\com.game.tools\\Runtime\\Tool.cs', '5'],
+			['#', 'Packages\\com.game.tools\\Runtime\\Tool.cs', '8']
+		]);
+		for (const link of links) {
+			let prevented = false;
+			controls.get('log-area').listeners.get('click')({
+				target: { closest: selector => selector === 'a[data-path]' ? link : null },
+				preventDefault: () => { prevented = true; }
+			});
+			assert.ok(prevented);
+		}
+		assert.deepStrictEqual(messages.slice(1), [
+			{ type: 'openFile', path: 'Assets/Scripts/Player Move.cs', line: 19 },
+			{ type: 'openFile', path: 'Assets/Scripts/Player.cs', line: 42 },
+			{ type: 'openFile', path: 'Packages\\com.game.tools\\Runtime\\Tool.cs', line: 5 },
+			{ type: 'openFile', path: 'Packages\\com.game.tools\\Runtime\\Tool.cs', line: 8 }
+		]);
+	});
+
+	test('Copy Visible copies the rendered severity and search results', () => {
+		const { controls, messages, receive } = startConsoleWebview();
+		receive({ type: 'bulk', entries: [
+			{ type: 'error', timestamp: '12:00:00', message: 'Keep this error' },
+			{ type: 'warning', timestamp: '12:00:01', message: 'Keep this warning' },
+			{ type: 'error', timestamp: '12:00:02', message: 'Hide this error' }
+		] });
+		const filter = controls.get('filter'), search = controls.get('search'), copy = controls.get('copy');
+		filter.value = 'error';
+		filter.listeners.get('change')();
+		search.value = 'keep';
+		search.listeners.get('input')();
+		assert.strictEqual(copy.disabled, false);
+		copy.listeners.get('click')();
+		assert.deepStrictEqual(messages.at(-1), { type: 'copy', text: '[ERROR] [12:00:00] Keep this error' });
+
+		receive({ type: 'clear' });
+		assert.strictEqual(copy.disabled, true);
+		assert.strictEqual(messages.length, 2);
+	});
+
+	test('Console search matches Assets paths with either slash convention', () => {
+		const { controls, messages, receive } = startConsoleWebview();
+		receive({ type: 'bulk', entries: [
+			{ type: 'error', timestamp: '12:00:00', message: 'Windows stack', stackTrace: 'Player.Update () (at G:\\Game\\Assets\\Scripts\\Player.cs:42)' },
+			{ type: 'error', timestamp: '12:00:01', message: 'Forward stack', stackTrace: 'Enemy.Update () (at /game/Assets/Scripts/Enemy.cs:7)' },
+			{ type: 'log', timestamp: '12:00:02', message: 'Plain text a\\b' },
+			{ type: 'log', timestamp: '12:00:03', message: 'Different text a/b' }
+		] });
+		const search = controls.get('search'), copy = controls.get('copy');
+		const copyVisible = value => {
+			search.value = value;
+			search.listeners.get('input')();
+			copy.listeners.get('click')();
+			return messages.at(-1).text.split('\n\n').map(text => text.split('\n')[0].split('] ').at(-1));
+		};
+		assert.deepStrictEqual(copyVisible('Assets/Scripts/Player.cs'), ['Windows stack']);
+		assert.deepStrictEqual(copyVisible('assets\\scripts\\enemy.cs'), ['Forward stack']);
+		assert.deepStrictEqual(copyVisible('Assets\\Scripts'), ['Windows stack', 'Forward stack']);
+		assert.deepStrictEqual(copyVisible('plain'), ['Plain text a\\b']);
+		assert.deepStrictEqual(copyVisible('a\\b'), ['Plain text a\\b']);
+		assert.deepStrictEqual(copyVisible('a/b'), ['Different text a/b']);
+	});
+
+	test('Errors filter keeps asserts and exceptions while other filters stay exact', () => {
+		const { controls, messages, receive } = startConsoleWebview();
+		receive({ type: 'bulk', entries: [
+			{ type: 'error', timestamp: '12:00:00', message: 'Error entry' },
+			{ type: 'exception', timestamp: '12:00:01', message: 'Exception entry' },
+			{ type: 'assert', timestamp: '12:00:02', message: 'Assert entry' },
+			{ type: 'warning', timestamp: '12:00:03', message: 'Warning entry' },
+			{ type: 'log', timestamp: '12:00:04', message: 'Log entry' }
+		] });
+		const filter = controls.get('filter'), copy = controls.get('copy');
+		const copyVisible = value => {
+			filter.value = value;
+			filter.listeners.get('change')();
+			copy.listeners.get('click')();
+			return messages.at(-1).text.split('\n\n').map(line => line.split('] ').at(-1));
+		};
+		assert.deepStrictEqual(copyVisible('error'), ['Error entry', 'Exception entry', 'Assert entry']);
+		assert.deepStrictEqual(copyVisible('warning'), ['Warning entry']);
+		assert.deepStrictEqual(copyVisible('log'), ['Log entry']);
+	});
+
+	await testAsync('webview view lifetime releases closed views and protects replacements', async () => {
+		const localEmitter = new MockEventEmitter();
+		const localBridge = new ConsoleBridge({ onMessage: localEmitter.event });
+		const localPanel = new ConsolePanelProvider(localBridge);
+		const createView = () => {
+			const listeners = { message: new Set(), dispose: new Set() };
+			const on = kind => fn => { listeners[kind].add(fn); return { dispose: () => listeners[kind].delete(fn) }; };
+			const view = {
+				posted: [],
+				listeners,
+				webview: { cspSource: 'vscode-webview:', postMessage: async message => { view.posted.push(message.type); return true; }, onDidReceiveMessage: on('message') },
+				onDidDispose: on('dispose'),
+				send: message => [...listeners.message].forEach(fn => fn(message)),
+				close: () => [...listeners.dispose].forEach(fn => fn())
+			};
+			return view;
+		};
+		const log = message => localEmitter.fire({ command: 'consoleEntry', payload: { command: 'consoleEntry', type: 'Log', message, stackTrace: '', timestamp: '2026-01-01T12:00:00Z' } });
+		const settle = () => new Promise(resolve => setImmediate(resolve));
+		try {
+			const first = createView();
+			localPanel.resolveWebviewView(first);
+			log('one');
+			first.close();
+			log('two');
+			assert.deepStrictEqual(first.posted, ['entry']);
+			assert.deepStrictEqual([first.listeners.message.size, first.listeners.dispose.size], [0, 0]);
+
+			const second = createView();
+			localPanel.resolveWebviewView(second);
+			second.send({ type: 'ready' });
+			await settle();
+			const third = createView();
+			localPanel.resolveWebviewView(third);
+			second.send({ type: 'clear' });
+			second.close();
+			await settle();
+			log('three');
+			third.send({ type: 'ready' });
+			await settle();
+			assert.deepStrictEqual(second.posted, ['bulk']);
+			assert.deepStrictEqual([second.listeners.message.size, second.listeners.dispose.size], [0, 0]);
+			assert.deepStrictEqual(third.posted, ['entry', 'bulk']);
+			assert.strictEqual(localBridge.getEntries().length, 3);
+
+			localPanel.dispose();
+			assert.deepStrictEqual([third.listeners.message.size, third.listeners.dispose.size], [0, 0]);
+		} finally {
+			localPanel.dispose();
+			localBridge.dispose();
+		}
+	});
+
 	await testAsync('webview clear clears bridge entries', async () => {
 		const localEmitter = new MockEventEmitter();
 		const localBridge = new ConsoleBridge({ onMessage: localEmitter.event });
@@ -4817,7 +5289,7 @@ async function testConsolePanelLogic() {
 		localBridge.dispose();
 	});
 
-	await testAsync('openFileAtLine rejects traversal paths', async () => {
+	await testAsync('openFileAtLine rejects traversal, absolute, and cache paths', async () => {
 		const origFolders = vscode.workspace.workspaceFolders;
 		const origOpenTextDocument = vscode.workspace.openTextDocument;
 		const openedPaths = [];
@@ -4831,13 +5303,63 @@ async function testConsolePanelLogic() {
 
 			await panel.openFileAtLine('Assets/../package.json', 1);
 			await panel.openFileAtLine('../Assets/Scripts/Player.cs', 1);
+			await panel.openFileAtLine('Packages/../package.json', 1);
+			await panel.openFileAtLine('Library/PackageCache/com.unity.x/Cache.cs', 1);
+			await panel.openFileAtLine('/workspace/Packages/com.game.tools/Tool.cs', 1);
+			await panel.openFileAtLine('/Packages/com.game.tools/Tool.cs', 1);
+			await panel.openFileAtLine('\\Assets\\Scripts\\Player.cs', 1);
 			assert.deepStrictEqual(openedPaths, []);
 
 			await panel.openFileAtLine('Assets/Scripts/Player.cs', 42);
-			assert.deepStrictEqual(openedPaths, [path.join('/workspace', 'Assets', 'Scripts', 'Player.cs')]);
+			await panel.openFileAtLine('Packages\\com.game.tools\\Tool.cs', 4);
+			assert.deepStrictEqual(openedPaths, [
+				path.join('/workspace', 'Assets', 'Scripts', 'Player.cs'),
+				path.join('/workspace', 'Packages', 'com.game.tools', 'Tool.cs')
+			]);
 		} finally {
 			vscode.workspace.openTextDocument = origOpenTextDocument;
 			vscode.workspace.workspaceFolders = origFolders;
+		}
+	});
+
+	await testAsync('openFileAtLine resolves Assets paths in a linked Unity project below the workspace', async () => {
+		const originals = [vscode.workspace.workspaceFolders, vscode.workspace.openTextDocument,
+			vscode.window.showTextDocument, vscode.window.showWarningMessage];
+		const linkedRoot = path.join('/workspace', 'Game');
+		const linkedPanel = new ConsolePanelProvider(bridge, undefined, () => linkedRoot);
+		const openedPaths = [], selections = [], warnings = [];
+		let linkedFileExists = true;
+		try {
+			vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file('/workspace'), name: 'test' }];
+			vscode.workspace.openTextDocument = async (uri) => {
+				openedPaths.push(uri.fsPath);
+				if (!linkedFileExists && uri.fsPath.startsWith(linkedRoot + path.sep)) throw new Error('missing');
+				return { uri };
+			};
+			vscode.window.showTextDocument = async (document, options) => {
+				selections.push([document.uri.fsPath, options.selection.start.line]);
+			};
+			vscode.window.showWarningMessage = async (message) => { warnings.push(message); };
+
+			const request = { type: 'openFile', path: 'Assets/Scripts/Player.cs', line: 42 };
+			const linkedFile = path.join(linkedRoot, request.path);
+			await linkedPanel.handleWebviewMessage(request);
+			assert.deepStrictEqual(selections, [[linkedFile, 41]]);
+			assert.deepStrictEqual(warnings, []);
+
+			linkedFileExists = false;
+			await linkedPanel.handleWebviewMessage(request);
+			assert.deepStrictEqual(openedPaths, [linkedFile, linkedFile]);
+			assert.deepStrictEqual(selections, [[linkedFile, 41]]);
+			assert.deepStrictEqual(warnings, ['Could not open Assets/Scripts/Player.cs. Check the source path.']);
+
+			linkedFileExists = true;
+			await linkedPanel.handleWebviewMessage({ type: 'openFile', path: 'Packages/com.game.tools/Tool.cs', line: 4 });
+			assert.deepStrictEqual(selections.at(-1), [path.join(linkedRoot, 'Packages', 'com.game.tools', 'Tool.cs'), 3]);
+		} finally {
+			[vscode.workspace.workspaceFolders, vscode.workspace.openTextDocument,
+				vscode.window.showTextDocument, vscode.window.showWarningMessage] = originals;
+			linkedPanel.dispose();
 		}
 	});
 
@@ -5865,6 +6387,7 @@ async function main() {
 	await testFileWatcher();
 	testStatusBarController();
 	testCsprojGenerator();
+	await testFolderTemplates();
 	await testMetaManager();
 	await testProjectHandler();
 	await testProjectMcpTools();

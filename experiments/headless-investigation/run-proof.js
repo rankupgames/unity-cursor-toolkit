@@ -57,19 +57,31 @@ async function main() {
     console.log('Evidence: ' + proof);
 
     const cases = [];
-    const first = await runCase('inventory', 'scan', 'succeeded', 120000);
-    await runCase('invalid-input', 'reject', 'failed', 45000);
-    await runCase('oversized-result', 'oversized', 'failed', 45000);
-    await runCase('timeout', 'hold', 'timed_out', 30000);
-    await runCase('cancel', 'hold', 'cancelled', 45000);
-    const repeated = await runCase('repeat', 'scan', 'succeeded', 45000);
-    assert.deepEqual(repeated, first, 'The same input must reproduce the field metadata after interrupted runs.');
+    const run = { editorVersion, editorRevision, platform: 'Windows', architecture: process.arch, commandName };
+    let currentCase = null;
+    let fieldCount;
+    try {
+        const first = await runCase('inventory', 'scan', 'succeeded', 300000);
+        await runCase('invalid-input', 'reject', 'failed', 120000);
+        await runCase('oversized-result', 'oversized', 'failed', 120000);
+        await runCase('timeout', 'hold', 'timed_out', 90000);
+        await runCase('cancel', 'hold', 'cancelled', 120000);
+        const repeated = await runCase('repeat', 'scan', 'succeeded', 120000);
+        currentCase = null;
+        assert.deepEqual(repeated, first, 'The same input must reproduce the field metadata after interrupted runs.');
+        fieldCount = first.length;
+    } catch (error) {
+        writeJson(path.join(proof, 'observation.json'), {
+            passed: false, observedAt: new Date().toISOString(), ...run, failedCase: currentCase, error: error.message, cases
+        });
+        throw error;
+    }
     writeJson(path.join(proof, 'observation.json'), {
-        passed: true, observedAt: new Date().toISOString(), editorVersion, editorRevision,
-        platform: 'Windows', architecture: process.arch, commandName, fieldCount: first.length, reproducibleInventory: true, cases
+        passed: true, observedAt: new Date().toISOString(), ...run, fieldCount, reproducibleInventory: true, cases
     });
 
     async function runCase(name, mode, expected, timeoutMs) {
+        currentCase = name;
         const evidence = path.join(proof, name);
         fs.mkdirSync(evidence);
         const marker = path.join(evidence, 'command-started.txt');

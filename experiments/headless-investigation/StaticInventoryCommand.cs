@@ -33,7 +33,7 @@ internal static class HeadlessStaticInventoryCommand
         switch (inputs?.mode)
         {
             case "hold":
-                Thread.Sleep(60000);
+                Thread.Sleep(180000);
                 context.Fail("The runner did not stop the fixture in time.");
                 yield break;
             case "oversized":

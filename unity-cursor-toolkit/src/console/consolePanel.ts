@@ -11,7 +11,12 @@ import * as path from 'path';
 import { ConsoleBridge } from './consoleBridge';
 import type { ConsoleEntry } from '../core/types';
 
+const STACK_SOURCE_LOCATION = /\(at ((?:Assets|Packages)[\\/][^:\r\n]+):(\d+)\)/g;
+const COMPILER_SOURCE_LOCATION = /^((?:Assets|Packages)[\\/][^\r\n]+?)\((\d+),\d+\)(?=\s*:)/gm;
+const PROJECT_SOURCE_PATH = /Assets[\\/]|\(at Packages[\\/]/;
+
 export type UnityProfilerSnapshotProvider = () => Promise<string | null>;
+export type LinkedProjectPathProvider = () => string | undefined;
 
 interface ConsoleWebviewMessage {
 	readonly type?: unknown;
@@ -26,12 +31,15 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 
 	private readonly bridge: ConsoleBridge;
 	private readonly unityProfilerSnapshotProvider: UnityProfilerSnapshotProvider | undefined;
+	private readonly linkedProjectPathProvider: LinkedProjectPathProvider | undefined;
 	private currentView: vscode.WebviewView | undefined;
+	private readonly viewSubscriptions: vscode.Disposable[] = [];
 	private disposables: vscode.Disposable[] = [];
 
-	constructor(bridge: ConsoleBridge, unityProfilerSnapshotProvider?: UnityProfilerSnapshotProvider) {
+	constructor(bridge: ConsoleBridge, unityProfilerSnapshotProvider?: UnityProfilerSnapshotProvider, linkedProjectPathProvider?: LinkedProjectPathProvider) {
 		this.bridge = bridge;
 		this.unityProfilerSnapshotProvider = unityProfilerSnapshotProvider;
+		this.linkedProjectPathProvider = linkedProjectPathProvider;
 
 		this.disposables.push(
 			bridge.onEntry((entry) => {
@@ -48,17 +56,34 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 		_context: vscode.WebviewViewResolveContext,
 		_token: vscode.CancellationToken
 	): void {
+		this.releaseView();
 		this.currentView = webviewView;
 		webviewView.webview.options = { enableScripts: true };
 		webviewView.webview.html = this.getHtml(webviewView.webview);
 
-		this.disposables.push(
+		this.viewSubscriptions.push(
 			webviewView.webview.onDidReceiveMessage((message: ConsoleWebviewMessage) => {
+				if (this.currentView !== webviewView) {
+					return;
+				}
 				this.handleWebviewMessage(message).catch((error: unknown) => {
 					console.warn(`[ConsolePanel] Failed to handle webview message: ${error instanceof Error ? error.message : String(error)}`);
 				});
+			}),
+			webviewView.onDidDispose(() => {
+				if (this.currentView === webviewView) {
+					this.releaseView();
+				}
 			})
 		);
+	}
+
+	/** Stop posting to the current view and drop its subscriptions. */
+	private releaseView(): void {
+		this.currentView = undefined;
+		for (const subscription of this.viewSubscriptions.splice(0)) {
+			subscription.dispose();
+		}
 	}
 
 	public clear(): void {
@@ -85,7 +110,7 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 		}
 
 		const entries = this.bridge.getEntries();
-		const errors = entries.filter((e) => e.type === 'error' || e.type === 'exception');
+		const errors = entries.filter((e) => e.type === 'error' || e.type === 'exception' || e.type === 'assert');
 		const warnings = entries.filter((e) => e.type === 'warning');
 		const recent = entries.slice(-10);
 
@@ -94,29 +119,15 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 			''
 		];
 
-		if (errors.length > 0) {
-			lines.push(`### Errors (${errors.length})`);
-			for (const e of errors) {
-				lines.push(`[ERROR] ${e.message}`);
-				if (e.stackTrace) {
-					const traceLines = e.stackTrace.split('\n').filter((l) => l.includes('Assets/'));
-					for (const tl of traceLines) {
-						lines.push(`  -> ${tl.trim()}`);
-					}
-				}
+		for (const [title, label, section] of [['Errors', 'ERROR', errors], ['Warnings', 'WARN', warnings]] as const) {
+			if (section.length === 0) {
+				continue;
 			}
-			lines.push('');
-		}
-
-		if (warnings.length > 0) {
-			lines.push(`### Warnings (${warnings.length})`);
-			for (const w of warnings) {
-				lines.push(`[WARN] ${w.message}`);
-				if (w.stackTrace) {
-					const traceLines = w.stackTrace.split('\n').filter((l) => l.includes('Assets/'));
-					for (const tl of traceLines) {
-						lines.push(`  -> ${tl.trim()}`);
-					}
+			lines.push(`### ${title} (${section.length})`);
+			for (const entry of section) {
+				lines.push(`[${label}] ${entry.message}`);
+				for (const traceLine of entry.stackTrace.split('\n').filter((l) => PROJECT_SOURCE_PATH.test(l))) {
+					lines.push(`  -> ${traceLine.trim()}`);
 				}
 			}
 			lines.push('');
@@ -161,6 +172,7 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 	}
 
 	public dispose(): void {
+		this.releaseView();
 		for (const d of this.disposables) {
 			d.dispose();
 		}
@@ -201,7 +213,7 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 	}
 
 	private async openFileAtLine(filePath: string, line: number): Promise<void> {
-		for (const fullPath of this.getWorkspaceFileCandidates(filePath)) {
+		for (const fullPath of this.getSourceFileCandidates(filePath)) {
 			try {
 				const doc = await vscode.workspace.openTextDocument(fullPath);
 				const lineNum = Math.max(0, line - 1);
@@ -212,39 +224,35 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 				console.debug(`[ConsolePanel] File not found in folder, trying next: ${error instanceof Error ? error.message : String(error)}`);
 			}
 		}
+		vscode.window.showWarningMessage(`Could not open ${filePath}. Check the source path.`);
 	}
 
-	private getWorkspaceFileCandidates(filePath: string): vscode.Uri[] {
-		const workspaceFolders = vscode.workspace.workspaceFolders;
-		if (workspaceFolders == null) {
-			return [];
-		}
-
+	private getSourceFileCandidates(filePath: string): vscode.Uri[] {
 		const segments = this.getSafeWorkspaceRelativeSegments(filePath);
 		if (segments == null) {
 			return [];
 		}
 
-		return workspaceFolders
-			.map((folder) => {
-				const candidate = vscode.Uri.joinPath(folder.uri, ...segments);
-				return ConsolePanelProvider.isPathInsideWorkspace(folder.uri.fsPath, candidate.fsPath) ? candidate : undefined;
+		const linkedProjectPath = this.linkedProjectPathProvider?.();
+		const roots = linkedProjectPath != null
+			? [vscode.Uri.file(linkedProjectPath)]
+			: (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri);
+
+		return roots
+			.map((root) => {
+				const candidate = vscode.Uri.joinPath(root, ...segments);
+				return ConsolePanelProvider.isPathInsideRoot(root.fsPath, candidate.fsPath) ? candidate : undefined;
 			})
 			.filter((candidate): candidate is vscode.Uri => candidate != null);
 	}
 
 	private getSafeWorkspaceRelativeSegments(filePath: string): string[] | null {
-		const normalizedPath = filePath.replace(/\\/g, '/').trim();
-		if (normalizedPath.length === 0) {
+		const segments = filePath.replace(/\\/g, '/').trim().split('/');
+		if ((segments[0] !== 'Assets' && segments[0] !== 'Packages') || segments.some((segment) => segment === '.' || segment === '..')) {
 			return null;
 		}
 
-		const segments = normalizedPath.split('/').filter((segment) => segment.length > 0);
-		if (segments[0] !== 'Assets' || segments.some((segment) => segment === '.' || segment === '..')) {
-			return null;
-		}
-
-		return segments;
+		return segments.filter((segment) => segment.length > 0);
 	}
 
 	private postEntry(entry: ConsoleEntry): void {
@@ -307,8 +315,8 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 		}
 		.toolbar input[type="text"]::placeholder { color: var(--vscode-input-placeholderForeground); }
 		.count { margin-left: auto; color: var(--vscode-descriptionForeground); font-size: 11px; white-space: nowrap; }
-		.log-stack a { color: var(--vscode-textLink-foreground); cursor: pointer; text-decoration: underline; }
-		.log-stack a:hover { color: var(--vscode-textLink-activeForeground); }
+		.log-entry a { color: var(--vscode-textLink-foreground); }
+		.log-entry a:hover { color: var(--vscode-textLink-activeForeground); }
 		.highlight { background: var(--vscode-editor-findMatchHighlightBackground, rgba(234,92,0,0.33)); border-radius: 2px; }
 
 		.log-area { flex: 1; overflow-y: auto; padding: 4px 10px; background: var(--vscode-sideBar-background); }
@@ -333,7 +341,7 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 			<option value="log">Logs</option>
 		</select>
 		<input type="text" id="search" placeholder="Search..." />
-		<button id="copy" title="Copy">Copy</button>
+		<button id="copy" disabled>Copy Visible</button>
 		<button id="clear">Clear</button>
 		<button id="chat">Send to Chat</button>
 		<span class="count" id="count">0 entries</span>
@@ -344,8 +352,8 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 	<script nonce="${nonce}">
 		const vscode = acquireVsCodeApi();
 		const logArea = document.getElementById('log-area');
-		const emptyEl = document.getElementById('empty');
 		const countEl = document.getElementById('count');
+		const copyEl = document.getElementById('copy');
 		const filterEl = document.getElementById('filter');
 		const searchEl = document.getElementById('search');
 		let maxEntries = ${maxEntries};
@@ -361,16 +369,26 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 			return d.innerHTML;
 		}
 
-		function linkifyStack(stack) {
-			var escaped = escapeHtml(stack);
-			return escaped.replace(/\(at (Assets\/[^:]+):(\d+)\)/g, function(m, path, line) {
-				return '(at <a data-path="' + escapeHtml(path) + '" data-line="' + line + '">' + escapeHtml(path) + ':' + line + '</a>)';
-			});
+		function renderSourceLinks(text, pattern, term = '') {
+			let html = '';
+			let start = 0;
+			for (const match of text.matchAll(pattern)) {
+				const [location, file, line] = match;
+				html += highlightText(text.slice(start, match.index), term);
+				const link = document.createElement('a');
+				link.href = '#';
+				link.dataset.path = file;
+				link.dataset.line = line;
+				link.innerHTML = highlightText(location, term);
+				html += link.outerHTML;
+				start = match.index + location.length;
+			}
+			return html + highlightText(text.slice(start), term);
 		}
 
 		function highlightText(text, term) {
-			if (term.length === 0) return text;
 			var escaped = escapeHtml(text);
+			if (term.length === 0) return escaped;
 			var safeTerm = term.replace(/[.*+?^$\\{\\}()|\\[\\]\\\\]/g, '\\\\$&');
 			var re = new RegExp('(' + safeTerm + ')', 'gi');
 			return escaped.replace(re, '<span class="highlight">$1</span>');
@@ -380,13 +398,12 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 			var div = document.createElement('div');
 			div.className = 'log-entry ' + e.type;
 			div.dataset.type = e.type;
-			div.dataset.msg = (e.message || '').toLowerCase();
 			div.dataset.search = ((e.message || '') + '\\n' + (e.stackTrace || '')).toLowerCase();
 
-			var msgHtml = searchTerm ? highlightText(e.message, searchTerm) : escapeHtml(e.message);
+			var msgHtml = renderSourceLinks(e.message, ${COMPILER_SOURCE_LOCATION}, searchTerm);
 			var html = '<span class="log-ts">' + escapeHtml(e.timestamp) + '</span>' + msgHtml;
 			if (e.stackTrace) {
-				html += '<div class="log-stack">' + linkifyStack(e.stackTrace) + '</div>';
+				html += '<div class="log-stack">' + renderSourceLinks(e.stackTrace, ${STACK_SOURCE_LOCATION}) + '</div>';
 			}
 			div.innerHTML = html;
 			return div;
@@ -394,8 +411,12 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 
 		function entryIsVisible(el) {
 			var f = filterEl.value;
-			var typeMatch = f === 'all' || el.dataset.type === f || (f === 'error' && el.dataset.type === 'exception');
-			var searchMatch = searchTerm.length === 0 || (el.dataset.search || '').includes(searchTerm.toLowerCase());
+			var typeMatch = f === 'all' || el.dataset.type === f || (f === 'error' && (el.dataset.type === 'exception' || el.dataset.type === 'assert'));
+			var searchable = el.dataset.search || '';
+			var term = searchTerm.toLowerCase();
+			var assetTerm = term.replace(/\\\\/g, '/');
+			var searchMatch = searchable.includes(term)
+				|| (assetTerm.startsWith('assets/') && searchable.replace(/\\\\/g, '/').includes(assetTerm));
 			return typeMatch && searchMatch;
 		}
 
@@ -407,6 +428,14 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 
 		function updateCount() {
 			countEl.textContent = visibleCount + '/' + entries.length;
+			copyEl.disabled = visibleCount === 0;
+		}
+
+		function clearEntries() {
+			entries = [];
+			visibleCount = 0;
+			logArea.innerHTML = '<div class="empty">Cleared</div>';
+			updateCount();
 		}
 
 		function applyFilter() {
@@ -422,8 +451,8 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 			logArea.innerHTML = '';
 			if (entries.length === 0) {
 				logArea.innerHTML = '<div class="empty">Waiting for Unity console output...</div>';
-				countEl.textContent = '0';
 				visibleCount = 0;
+				updateCount();
 				return;
 			}
 			entries.forEach(function(e) { logArea.appendChild(renderEntry(e)); });
@@ -457,8 +486,9 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 		});
 
 		logArea.addEventListener('click', function(evt) {
-			var target = evt.target;
-			if (target.tagName === 'A' && target.dataset.path) {
+			var target = evt.target.closest('a[data-path]');
+			if (target) {
+				evt.preventDefault();
 				vscode.postMessage({ type: 'openFile', path: target.dataset.path, line: parseInt(target.dataset.line, 10) || 1 });
 			}
 		});
@@ -473,8 +503,12 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 			}, 200);
 		});
 
-		document.getElementById('copy').addEventListener('click', function() {
-			var text = entries.map(function(e) {
+		copyEl.addEventListener('click', function() {
+			if (visibleCount === 0) return;
+			var rendered = logArea.querySelectorAll('.log-entry');
+			var text = entries.filter(function(_, index) {
+				return rendered[index].style.display !== 'none';
+			}).map(function(e) {
 				var line = '[' + e.type.toUpperCase() + '] [' + e.timestamp + '] ' + e.message;
 				if (e.stackTrace) line += '\\n' + e.stackTrace;
 				return line;
@@ -483,9 +517,7 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 		});
 
 		document.getElementById('clear').addEventListener('click', function() {
-			entries = [];
-			logArea.innerHTML = '<div class="empty">Cleared</div>';
-			countEl.textContent = '0';
+			clearEntries();
 			vscode.postMessage({ type: 'clear' });
 		});
 
@@ -504,10 +536,7 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 				entries = (msg.entries || []).slice(-maxEntries);
 				rebuildAll();
 			} else if (msg.type === 'clear') {
-				entries = [];
-				visibleCount = 0;
-				logArea.innerHTML = '<div class="empty">Cleared</div>';
-				countEl.textContent = '0';
+				clearEntries();
 			}
 		});
 
@@ -522,8 +551,8 @@ export class ConsolePanelProvider implements vscode.WebviewViewProvider {
 		return Number.isFinite(line) ? line : 1;
 	}
 
-	private static isPathInsideWorkspace(workspacePath: string, targetPath: string): boolean {
-		const relativePath = path.relative(path.resolve(workspacePath), path.resolve(targetPath));
+	private static isPathInsideRoot(rootPath: string, targetPath: string): boolean {
+		const relativePath = path.relative(path.resolve(rootPath), path.resolve(targetPath));
 		return relativePath.length === 0
 			|| (relativePath !== '..' && relativePath.startsWith(`..${path.sep}`) === false && path.isAbsolute(relativePath) === false);
 	}

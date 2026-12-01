@@ -5,6 +5,7 @@
  * Company: Rank Up Games LLC
  */
 
+import * as path from 'path';
 import * as vscode from 'vscode';
 import type { ICommandSender, IModule, ModuleContext, IStatusBarContributor, QuickAccessAction } from '../core/interfaces';
 import { UnityDebugAdapterDescriptorFactory } from './debugAdapter';
@@ -60,15 +61,20 @@ export class DebugModule implements IModule {
 			status.mode = mode;
 			return mode;
 		};
-		const prepareLaunchConfig = async (projectPath: string): Promise<boolean> => {
+		const prepareLaunchConfig = async (projectPath: string): Promise<'ready' | 'unsaved' | 'skipped'> => {
 			const generation = connectionGeneration;
 			const isCurrent = () => isCurrentEditor(projectPath, generation);
+			const launchPath = path.join(projectPath, '.vscode', 'launch.json');
+			const hasUnsavedEdits = () => vscode.workspace.textDocuments.some(document => document.isDirty
+				&& (document.uri.scheme === 'file' || document.uri.scheme === 'untitled')
+				&& path.relative(launchPath, document.uri.fsPath) === '');
 			try {
-				await generateLaunchJson(projectPath, isCurrent);
-				return isCurrent();
+				await generateLaunchJson(projectPath, () => isCurrent() && !hasUnsavedEdits());
+				if (!isCurrent()) return 'skipped';
+				return hasUnsavedEdits() ? 'unsaved' : 'ready';
 			} catch (error: unknown) {
 				void vscode.window.showErrorMessage(`Unity debug configuration failed for ${projectPath}: ${error instanceof Error ? error.message : String(error)}. Check .vscode/launch.json and retry.`);
-				return false;
+				return 'skipped';
 			}
 		};
 		const factory = new UnityDebugAdapterDescriptorFactory(() => ctx.connectionManager.getRuntimeCapabilities());
@@ -119,7 +125,11 @@ export class DebugModule implements IModule {
 				vscode.window.showErrorMessage(String(error));
 				return;
 			}
-			if (!await prepareLaunchConfig(projectPath)) return;
+			const preparation = await prepareLaunchConfig(projectPath);
+			if (preparation === 'unsaved') {
+				void vscode.window.showWarningMessage('Save or revert changes to .vscode/launch.json, then retry Attach Debugger.');
+			}
+			if (preparation !== 'ready') return;
 			await vscode.debug.startDebugging(
 				vscode.workspace.getWorkspaceFolder(vscode.Uri.file(projectPath)),
 				UNITY_EDITOR_ATTACH_NAME

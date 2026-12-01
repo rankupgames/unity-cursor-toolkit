@@ -32,11 +32,12 @@ export class ProjectModule implements IModule {
 	public async activate(ctx: ModuleContext): Promise<void> {
 		initializeUnityProjectHandler(ctx.extensionContext);
 
-		this.metaManager = new MetaManager();
+		this.metaManager = new MetaManager(getLinkedProjectPath);
 		this.disposables.push(this.metaManager);
 
-		ctx.registerCommand('unity-cursor-toolkit.resolveMeta', async () => {
-			await this.metaManager?.resolveMetaInteractive();
+		ctx.registerCommand('unity-cursor-toolkit.resolveMeta', async resource => {
+			const asset = resource instanceof vscode.Uri && resource.scheme === 'file' ? resource : undefined;
+			await this.metaManager?.resolveMetaInteractive(asset);
 		});
 
 		ctx.registerCommand('unity-cursor-toolkit.openProject', async () => {
@@ -46,7 +47,7 @@ export class ProjectModule implements IModule {
 
 		ctx.registerCommand('unity-cursor-toolkit.generateFolderStructure', async () => {
 			const { pickAndGenerateTemplate } = await import('./folderTemplates');
-			await pickAndGenerateTemplate();
+			await pickAndGenerateTemplate(getLinkedProjectPath);
 		});
 
 		ctx.registerToolProvider(new ProjectMcpTools(this.metaManager!));

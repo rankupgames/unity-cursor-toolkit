@@ -40,7 +40,7 @@ export class McpModule implements IModule {
 		const pipeline = new PipelineMcpTools(new UnityCliAdapter(cliPath));
 		this.toolRouter.register(pipeline, 'pipeline');
 		ctx.registerToolProvider(pipeline);
-		this.testCommands = new UnityTestCommands(ctx, tests);
+		this.testCommands = new UnityTestCommands(ctx, tests, getLinkedProjectPath);
 		this.disposables.push(this.testCommands);
 
 		ctx.registerStatusBarContributor(new McpStatusContributor());
