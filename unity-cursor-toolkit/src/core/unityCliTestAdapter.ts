@@ -191,7 +191,8 @@ export class UnityCliTestAdapter {
 			try {
 				if (fs.statSync(path.join(projectPath, 'Assets')).isDirectory()) {
 					if (fs.existsSync(path.join(projectPath, 'Temp', 'UnityLockfile'))) {
-						return fail(snapshot, 'project_locked', 'The Unity project is already open.', 'Close the project normally before running CLI tests.');
+						return fail(snapshot, 'project_locked', 'The Unity project lockfile Temp/UnityLockfile is present.',
+							'If a Unity Editor has this project open, close it normally. If no Unity Editor has this project open, confirm that first, then remove the stale Temp/UnityLockfile and retry.');
 					}
 					if (readUnityProjectVersion(projectPath) === snapshot.editorVersion) { return undefined; }
 				}

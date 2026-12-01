@@ -158,7 +158,11 @@ async function main() {
 		const version = path.join(project, 'ProjectSettings/ProjectVersion.txt');
 		fs.writeFileSync(version, 'm_EditorVersion: 6000.6\n'); code(await adapter.runTests(request), 'invalid_project');
 		fs.writeFileSync(version, 'm_EditorVersion: 6000.6.4f1\n');
-		fs.mkdirSync(path.join(project, 'Temp')); fs.writeFileSync(path.join(project, 'Temp/UnityLockfile'), ''); code(await adapter.runTests(request), 'project_locked');
+		fs.mkdirSync(path.join(project, 'Temp')); fs.writeFileSync(path.join(project, 'Temp/UnityLockfile'), '');
+		const locked = await adapter.runTests(request); code(locked, 'project_locked');
+		assert.strictEqual(locked.error.message, 'The Unity project lockfile Temp/UnityLockfile is present.');
+		assert.ok(/close it normally/.test(locked.error.recovery) && /If no Unity Editor has this project open, confirm that first, then remove the stale Temp\/UnityLockfile/.test(locked.error.recovery));
+		assert.ok(fs.existsSync(path.join(project, 'Temp/UnityLockfile'))); assert.strictEqual(calls.length, 0);
 		fs.unlinkSync(path.join(project, 'Temp/UnityLockfile')); fs.rmdirSync(path.join(project, 'Assets')); code(await adapter.runTests(request), 'invalid_project'); assert.strictEqual(calls.length, 0);
 	}));
 	for (const [name, inventory, expected] of [
