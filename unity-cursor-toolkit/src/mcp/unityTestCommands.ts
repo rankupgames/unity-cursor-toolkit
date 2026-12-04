@@ -59,6 +59,7 @@ export class UnityTestCommands implements vscode.Disposable {
 	}
 	private async execute(name: 'list_tests' | 'run_tests', args: Record<string, unknown>, controller: AbortController): Promise<void> {
 		await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: name === 'list_tests' ? 'List Unity Tests' : 'Run Unity Tests', cancellable: true }, async (progress, token) => {
+			if (token.isCancellationRequested || controller.signal.aborted) { return; }
 			const subscription = token.onCancellationRequested(() => controller.abort());
 			this.output.show(true);
 			try {

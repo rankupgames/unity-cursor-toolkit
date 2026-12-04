@@ -14,6 +14,8 @@ experiments/**/results/
 experiments/coreclr-package-audit/results/*
 !experiments/coreclr-package-audit/results/inventory.md
 !experiments/coreclr-package-audit/results/2026-11-28-6000.3.9f1-static-capture.json
+!experiments/coreclr-package-audit/results/2026-11-30-6000.6.9f1-static-capture.json
+!experiments/coreclr-package-audit/results/2026-11-30-6000.6.9f1-play-session.json
 experiments/**/screenshots/
 
 # System files

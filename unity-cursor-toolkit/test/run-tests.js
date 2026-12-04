@@ -4878,6 +4878,43 @@ async function testProjectHandler() {
 		}
 	});
 
+	await testAsync('Open Project creates the folder workspace once and keeps one created during the check', async () => {
+		const { openOrCreateWorkspace } = require(path.join(outDir, 'project', 'welcomePanel'));
+		const folder = path.join(tmpDir, 'Race Game');
+		const workspacePath = path.join(folder, 'Race Game.code-workspace');
+		fs.mkdirSync(folder, { recursive: true });
+		const originalOpen = vscode.window.showOpenDialog;
+		const originalExecute = vscode.commands.executeCommand;
+		const originalWrite = fs.promises.writeFile;
+		const opened = [];
+		vscode.window.showOpenDialog = async () => [vscode.Uri.file(folder)];
+		vscode.commands.executeCommand = async (id, uri) => opened.push([id, uri.fsPath]);
+		try {
+			await openOrCreateWorkspace();
+			assert.deepStrictEqual(JSON.parse(fs.readFileSync(workspacePath, 'utf-8')), { folders: [{ path: '.' }], settings: {} });
+
+			fs.rmSync(workspacePath);
+			const userWorkspace = '{ "folders": [{ "path": "." }], "settings": { "editor.tabSize": 2 } }';
+			fs.promises.writeFile = async (...args) => {
+				fs.writeFileSync(workspacePath, userWorkspace);
+				return originalWrite.apply(fs.promises, args);
+			};
+			await openOrCreateWorkspace();
+			assert.strictEqual(fs.readFileSync(workspacePath, 'utf-8'), userWorkspace);
+			assert.deepStrictEqual(opened, [['vscode.openFolder', workspacePath], ['vscode.openFolder', workspacePath]]);
+
+			fs.promises.writeFile = async () => { throw Object.assign(new Error('denied'), { code: 'EACCES' }); };
+			await assert.rejects(openOrCreateWorkspace(), { code: 'EACCES' });
+			vscode.window.showOpenDialog = async () => undefined;
+			await openOrCreateWorkspace();
+			assert.strictEqual(opened.length, 2);
+		} finally {
+			fs.promises.writeFile = originalWrite;
+			vscode.window.showOpenDialog = originalOpen;
+			vscode.commands.executeCommand = originalExecute;
+		}
+	});
+
 	fs.rmSync(tmpDir, { recursive: true, force: true });
 }
 
@@ -5064,6 +5101,60 @@ async function testConsolePanelLogic() {
 		vscode.env.clipboard.writeText = origWrite;
 	});
 
+	await testAsync('export command writes entries captured before the save prompt', async () => {
+		const { ConsoleModule } = require(path.join(outDir, 'console', 'index'));
+		const exportDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-console-export-'));
+		const localEmitter = new MockEventEmitter();
+		const commands = new Map();
+		const consoleModule = new ConsoleModule();
+		const fire = message => localEmitter.fire({ command: 'consoleEntry', payload: { command: 'consoleEntry', type: 'Log', message, stackTrace: '', timestamp: '2026-01-01T12:00:00Z' } });
+		const originalSave = vscode.window.showSaveDialog;
+		let prompt;
+		vscode.window.showSaveDialog = () => (prompt = createDeferred()).promise;
+		try {
+			await consoleModule.activate({
+				connectionManager: { info: {}, onMessage: localEmitter.event },
+				registerCommand: (id, run) => commands.set(id, run),
+				registerToolProvider() {},
+				registerStatusBarContributor() {}
+			});
+			const exportLogs = commands.get('unity-cursor-toolkit.console.export');
+			const exportAndChange = async (target) => {
+				for (let i = 0; i < 1_000; i++) fire('entry ' + i);
+				const exported = exportLogs();
+				fire('during prompt');
+				commands.get('unity-cursor-toolkit.console.clear')();
+				prompt.resolve(target);
+				await exported;
+			};
+
+			const jsonPath = path.join(exportDir, 'console.json');
+			await exportAndChange(vscode.Uri.file(jsonPath));
+			const json = JSON.parse(fs.readFileSync(jsonPath, 'utf-8'));
+			assert.strictEqual(json.length, 1_000);
+			assert.strictEqual(json[0].message, 'entry 0');
+			assert.strictEqual(json[999].message, 'entry 999');
+
+			const logPath = path.join(exportDir, 'console.log');
+			await exportAndChange(vscode.Uri.file(logPath));
+			const log = fs.readFileSync(logPath, 'utf-8');
+			assert.ok(log.startsWith('Unity Console Output:\n---\n[LOG] [2026-01-01T12:00:00Z] entry 0\n'));
+			assert.ok(log.endsWith('[LOG] [2026-01-01T12:00:00Z] entry 999'));
+			assert.ok(!log.includes('during prompt'));
+
+			await exportAndChange(undefined);
+			assert.deepStrictEqual(fs.readdirSync(exportDir).sort(), ['console.json', 'console.log']);
+
+			const failing = exportLogs();
+			prompt.resolve(vscode.Uri.file(path.join(exportDir, 'missing', 'console.log')));
+			await assert.rejects(failing, { code: 'ENOENT' });
+		} finally {
+			vscode.window.showSaveDialog = originalSave;
+			await consoleModule.deactivate();
+			fs.rmSync(exportDir, { recursive: true, force: true });
+		}
+	});
+
 	test('webview script uses CSP nonce instead of unsafe inline script', () => {
 		const html = panel.getHtml({ cspSource: 'vscode-webview:' });
 		assert.ok(html.includes("script-src vscode-webview: 'nonce-"));
@@ -5177,13 +5268,15 @@ async function testConsolePanelLogic() {
 		assert.strictEqual(messages.length, 2);
 	});
 
-	test('Console search matches Assets paths with either slash convention', () => {
+	test('Console search matches Assets and Packages paths with either slash convention', () => {
 		const { controls, messages, receive } = startConsoleWebview();
 		receive({ type: 'bulk', entries: [
 			{ type: 'error', timestamp: '12:00:00', message: 'Windows stack', stackTrace: 'Player.Update () (at G:\\Game\\Assets\\Scripts\\Player.cs:42)' },
 			{ type: 'error', timestamp: '12:00:01', message: 'Forward stack', stackTrace: 'Enemy.Update () (at /game/Assets/Scripts/Enemy.cs:7)' },
 			{ type: 'log', timestamp: '12:00:02', message: 'Plain text a\\b' },
-			{ type: 'log', timestamp: '12:00:03', message: 'Different text a/b' }
+			{ type: 'log', timestamp: '12:00:03', message: 'Different text a/b' },
+			{ type: 'error', timestamp: '12:00:04', message: 'Windows package', stackTrace: 'Tool.Run () (at Packages\\com.game.tools\\Runtime\\Tool.cs:8)' },
+			{ type: 'error', timestamp: '12:00:05', message: 'Forward package', stackTrace: 'Kit.Run () (at Packages/com.game.kit/Runtime/Kit.cs:3)' }
 		] });
 		const search = controls.get('search'), copy = controls.get('copy');
 		const copyVisible = value => {
@@ -5195,6 +5288,9 @@ async function testConsolePanelLogic() {
 		assert.deepStrictEqual(copyVisible('Assets/Scripts/Player.cs'), ['Windows stack']);
 		assert.deepStrictEqual(copyVisible('assets\\scripts\\enemy.cs'), ['Forward stack']);
 		assert.deepStrictEqual(copyVisible('Assets\\Scripts'), ['Windows stack', 'Forward stack']);
+		assert.deepStrictEqual(copyVisible('Packages/com.game.tools/Runtime'), ['Windows package']);
+		assert.deepStrictEqual(copyVisible('packages\\com.game.kit\\runtime\\kit.cs'), ['Forward package']);
+		assert.deepStrictEqual(copyVisible('Packages\\com.game'), ['Windows package', 'Forward package']);
 		assert.deepStrictEqual(copyVisible('plain'), ['Plain text a\\b']);
 		assert.deepStrictEqual(copyVisible('a\\b'), ['Plain text a\\b']);
 		assert.deepStrictEqual(copyVisible('a/b'), ['Different text a/b']);
@@ -5790,8 +5886,19 @@ async function testUnityCliAdapter() {
 		assert.strictEqual(result.stderr, record.stderr);
 	});
 	const missingEditor = JSON.parse(fs.readFileSync(path.join(captures, '2026-10-08-cli-1.0.0-beta.12-windows-x64-missing-editor.json'), 'utf8'));
-	for (const [name, record, command, code, nativeCode] of [
-		['missing exact Editor', missingEditor, 'open', 'missing_editor', 'COMMAND_FAILED'],
+	const acceptance = JSON.parse(fs.readFileSync(path.join(captures, '2026-11-30-cli-1.0.0-beta.12-windows-x64-acceptance.json'), 'utf8'));
+	test('fresh CLI acceptance capture omits the host GI cache path', () => {
+		assert.ok(!acceptance.records.some(record => /^\s*Created GICache directory at [A-Z]:[\\/]/im.test(record.stderr ?? '')));
+	});
+	const accepted = name => acceptance.records.find(record => record.name === name);
+	const locked = JSON.parse(fs.readFileSync(path.join(captures, '2026-11-30-cli-1.0.0-beta.12-windows-x64-locked-project.json'), 'utf8'));
+	for (const [name, record, command, code, nativeCode, editorVersion] of [
+		['missing exact Editor', missingEditor, 'open', 'missing_editor', 'COMMAND_FAILED', '6000.6.999f1'],
+		['missing exact Editor with architecture', accepted('missing exact Editor'), 'run', 'missing_editor', 'COMMAND_FAILED', '6000.6.4f1'],
+		['project open in a running Editor', { ...locked.cliTest, stdout: locked.cliTest.stdout.replaceAll('(PID <pid>)', '(PID 12345)') }, 'test', 'project_locked', 'COMMAND_FAILED'],
+		['unexpected lock owner format stays generic', locked.cliTest, 'test', 'operation_failed', 'COMMAND_FAILED'],
+		['iOS native build refusal', accepted('missing module native target'), 'build', 'operation_failed', 'COMMAND_FAILED'],
+		['iOS execute-method module failure framing', accepted('missing module execute method'), 'build', 'invalid_output', undefined],
 		['compiler failure stays generic', proof('run-cached-framework-incompatible'), 'run', 'operation_failed', 'COMMAND_FAILED'],
 		['failing test', proof('edit-fail'), 'test', 'tests_failed', 'TESTS_FAILED'],
 		['CLI test deadline', proof('test-timeout'), 'test', 'timed_out', 'TEST_TIMED_OUT'],
@@ -5808,7 +5915,7 @@ async function testUnityCliAdapter() {
 			assert.strictEqual(result.exitCode, record.exitCode);
 			assert.ok(!result.error.outputExcerpt || result.error.outputExcerpt.length <= 500);
 			assert.strictEqual('data' in result, false);
-			if (code === 'missing_editor') { assert.strictEqual(result.error.editorVersion, '6000.6.999f1'); }
+			assert.strictEqual(result.error.editorVersion, editorVersion);
 		});
 	}
 	await testAsync('CLI rejects truncated, trailing and contradictory JSON instead of partial success', async () => {

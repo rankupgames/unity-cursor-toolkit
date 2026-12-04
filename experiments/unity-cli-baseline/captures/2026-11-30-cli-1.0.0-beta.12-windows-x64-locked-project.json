@@ -1,0 +1,173 @@
+{
+  "capturedAt": "2026-11-30T06:03:22.478Z",
+  "cliVersion": "1.0.0-beta.12",
+  "platform": "windows-x64",
+  "binarySha256": "3010efdd511df0ca631ba3d51e720afd0cfb19d6446bbf6fd38db39d78cfef6d",
+  "release": {
+    "date": "2026-09-30",
+    "source": "https://docs.unity.com/en-us/unity-cli/release-notes/2026.md",
+    "installTimeAgeVerified": true,
+    "releaseDate": {
+      "checkedAt": "2026-11-30T06:02:58.988Z",
+      "serverDate": "Sun, 29 Nov 2026 17:24:04 GMT",
+      "ageSeconds": 5246644
+    },
+    "availableVersions": [
+      {
+        "version": "1.0.0-beta.17",
+        "date": "2026-11-05"
+      },
+      {
+        "version": "1.0.0-beta.16",
+        "date": "2026-11-03"
+      },
+      {
+        "version": "1.0.0-beta.15",
+        "date": "2026-10-29"
+      },
+      {
+        "version": "1.0.0-beta.14",
+        "date": "2026-10-21"
+      },
+      {
+        "version": "1.0.0-beta.13",
+        "date": "2026-10-07"
+      },
+      {
+        "version": "1.0.0-beta.12",
+        "date": "2026-09-30"
+      },
+      {
+        "version": "1.0.0-beta.11",
+        "date": "2026-09-22"
+      },
+      {
+        "version": "1.0.0-beta.10",
+        "date": "2026-09-14"
+      },
+      {
+        "version": "1.0.0-beta.9",
+        "date": "2026-09-08"
+      },
+      {
+        "version": "1.0.0-beta.8",
+        "date": "2026-09-02"
+      },
+      {
+        "version": "1.0.0-beta.6",
+        "date": "2026-08-21"
+      },
+      {
+        "version": "1.0.0-beta.5",
+        "date": "2026-08-13"
+      },
+      {
+        "version": "1.0.0-beta.4",
+        "date": "2026-08-12"
+      },
+      {
+        "version": "1.0.0-beta.3",
+        "date": "2026-07-23"
+      },
+      {
+        "version": "1.0.0-beta.2",
+        "date": "2026-07-16"
+      },
+      {
+        "version": "1.0.0-beta.1",
+        "date": "2026-06-30"
+      }
+    ],
+    "installation": {
+      "method": "isolated official standalone binary; no installer, PATH or receipt changes",
+      "installedAt": "2026-11-30T06:03:00.616Z",
+      "manifestUrl": "https://public-cdn.cloud.unity3d.com/hub/prod/cli/1.0.0-beta.12/latest.json",
+      "manifestSha256": "ee9392fd100a5296f6c7b1c6d8ed4a945f4a4b3af7c98dba3e7b1f9ee1dd89c8",
+      "binaryUrl": "https://public-cdn.cloud.unity3d.com/hub/prod/cli/1.0.0-beta.12/unity-windows-x64.exe",
+      "binarySize": 27873200,
+      "binarySha256": "3010efdd511df0ca631ba3d51e720afd0cfb19d6446bbf6fd38db39d78cfef6d",
+      "age": {
+        "checkedAt": "2026-11-30T06:02:59.165Z",
+        "lastModified": "Thu, 01 Oct 2026 11:32:40 GMT",
+        "serverDate": "Mon, 30 Nov 2026 06:03:01 GMT",
+        "ageSeconds": 5164219.164999962
+      },
+      "downloadAge": {
+        "checkedAt": "2026-11-30T06:02:59.240Z",
+        "lastModified": "Thu, 01 Oct 2026 11:32:40 GMT",
+        "serverDate": "Mon, 30 Nov 2026 06:03:01 GMT",
+        "ageSeconds": 5164219.24000001
+      },
+      "signature": {
+        "status": "Valid",
+        "subject": "CN=Unity Technologies SF, O=Unity Technologies SF, L=San Francisco, S=California, C=US, SERIALNUMBER=3183233, OID.2.5.4.15=Private Organization, OID.1.3.6.1.4.1.311.60.2.1.2=California, OID.1.3.6.1.4.1.311.60.2.1.3=US"
+      }
+    }
+  },
+  "preconditions": {
+    "selectedEditor": "6000.3.28f1",
+    "architecture": "x86_64",
+    "projectManifestRegistry": "unreachable loopback; built-in test packages only",
+    "holder": "agent-owned -batchmode -nographics Editor running LockHolder.Hold from a generated owned project; exits on a release marker"
+  },
+  "redactions": [
+    "repository, user, temp and owned project roots",
+    "selected Editor root",
+    "isolated CLI directory",
+    "OS-user/host identifiers",
+    "credential/identity log lines",
+    "lock owner PID in the native message"
+  ],
+  "isolation": {
+    "profileRegularFilesUnchanged": true,
+    "accountStore": "Not inspected; doctor and auth status not run.",
+    "projects": "Owned synthetic project and logs retained in an owned temporary directory"
+  },
+  "holder": {
+    "ready": {
+      "readyMarkerPidMatchesSpawnedPid": true,
+      "executableMatchesInventory": true,
+      "lockfileExists": true,
+      "lockfileOpenForWrite": "EBUSY"
+    },
+    "exit": {
+      "code": 0,
+      "signal": null,
+      "normal": true,
+      "logMarkers": [
+        "UCT_LOCK_HOLDER_EXIT released=True"
+      ],
+      "lockfileRemainsAfterExit": false
+    }
+  },
+  "preflight": {
+    "durationMs": 430,
+    "status": "error",
+    "success": false,
+    "error": {
+      "code": "project_locked",
+      "message": "The Unity project is already open.",
+      "recovery": "Close the project normally before running CLI tests."
+    },
+    "cliCalls": [],
+    "ownedPidsBefore": 1,
+    "ownedPidsAfter": 1,
+    "newOwnedProcesses": 0
+  },
+  "cliTest": {
+    "durationMs": 1659,
+    "exitCode": 6,
+    "signal": null,
+    "stdout": "{\n  \"success\": false,\n  \"command\": \"test\",\n  \"data\": null,\n  \"errors\": [\n    {\n      \"code\": \"COMMAND_FAILED\",\n      \"message\": \"The project at \\\"<projects>\\\\6000.3.28f1\\\" is already open in a running Editor (PID <pid>). Close it and run the command again.\"\n    }\n  ],\n  \"warnings\": []\n}\n",
+    "stderr": "",
+    "messagePidsMatchHolder": true,
+    "otherEditorsStarted": 0,
+    "reportWritten": false,
+    "holderStillOwnsLock": true,
+    "adapterError": {
+      "code": "operation_failed",
+      "nativeCode": "COMMAND_FAILED"
+    }
+  },
+  "remainingOwnedProcesses": []
+}

@@ -1,0 +1,77 @@
+{
+  "observedAt": "2026-11-30T04:35:01.764Z",
+  "candidateId": "unity-6000-6-windows-local",
+  "band": "6.6-6.7",
+  "editorVersion": "6000.6.9f1",
+  "platform": "Windows",
+  "architecture": "x64",
+  "requestedEditorVersion": "6000.6.9f1",
+  "observedEditorVersion": "6000.6.9f1",
+  "launched": true,
+  "passed": true,
+  "outcome": "passed",
+  "normalExitConfirmed": true,
+  "remainingOwnedPids": [],
+  "checks": [
+    {
+      "name": "activation",
+      "status": "pass"
+    },
+    {
+      "name": "handshake",
+      "status": "pass"
+    },
+    {
+      "name": "console",
+      "status": "pass"
+    },
+    {
+      "name": "mcp",
+      "status": "pass"
+    }
+  ],
+  "isolation": {
+    "disposableProject": true,
+    "defaultInstallActivationProven": false,
+    "port": "OS-selected fixture port",
+    "preferenceKeys": "two unique fixture-only keys before first import",
+    "handlerSource": {
+      "originalSha256": "e17d3106f78e6f0644631ea108e54ef827ebd49de34ef36d8b6f267438115899",
+      "fixtureSha256": "29618ca3507ffd32807362de1e65d6c8c88b073b0c80c9e8b5073637a7dfff6b",
+      "delta": "two preference key literals only"
+    }
+  },
+  "dependencies": {
+    "newtonsoft": "3.2.2 existing project cache, explicit fixture override of declared 3.2.1; no registry install",
+    "modules": "selected Editor built-in modules"
+  },
+  "pid": 29676,
+  "identityConfirmed": true,
+  "runtime": {
+    "isCoreCLR": false,
+    "hasDomainReload": true
+  },
+  "activation": {
+    "assembly": "UnityCursorToolkit.Editor",
+    "assemblyMvid": "5c07074c-7928-4db4-b88e-e0d22c5d5d1e",
+    "handlerCount": 18,
+    "automaticListenerObserved": false,
+    "runtime": {
+      "isCoreCLR": false,
+      "hasDomainReload": true
+    }
+  },
+  "listenerOwnerConfirmed": true,
+  "mcpExit": {
+    "code": 0,
+    "signal": null,
+    "spawnError": false
+  },
+  "editorExit": {
+    "code": 0,
+    "signal": null,
+    "spawnError": false
+  },
+  "ownedPreferencesAbsent": true,
+  "ownedPreferenceQueryConfirmed": true
+}

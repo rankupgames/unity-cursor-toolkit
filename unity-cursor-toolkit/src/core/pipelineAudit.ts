@@ -34,7 +34,7 @@ const CLASSIFICATIONS = ['read_only', 'mutating', 'destructive', 'escape', 'unkn
 const CODES = new Set(['started', 'ok', 'backend_error', 'unknown', 'invalid_arguments', 'project_metadata_invalid',
 	'pipeline_pin_mismatch', 'target_unverified', 'invalid_catalog', 'provenance_unverified', 'policy_refused',
 	'unknown_command', 'unknown_tool', 'cli_not_found', 'unsupported_binary', 'version_mismatch', 'tests_failed',
-	'timed_out', 'cancelled', 'missing_editor', 'operation_failed', 'unknown_exit', 'invalid_output', 'spawn_failed', 'cleanup_failed']);
+	'timed_out', 'cancelled', 'missing_editor', 'project_locked', 'operation_failed', 'unknown_exit', 'invalid_output', 'spawn_failed', 'cleanup_failed']);
 const NATIVE_CODES = new Set(['unknown', 'INVALID_COMMAND_ARGS', 'TESTS_FAILED', 'TEST_TIMED_OUT', 'COMMAND_FAILED', 'STATUS_NO_INSTANCES', 'STATUS_PIPELINE_LOAD_PENDING']);
 const FIELDS = new Set(['invocationId', 'time', 'origin', 'action', 'command', 'classification', 'editorVersion', 'editorPid',
 	'outcome', 'code', 'nativeCode', 'exitCode']);

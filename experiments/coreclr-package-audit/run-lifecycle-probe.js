@@ -1,9 +1,42 @@
-// node run-lifecycle-probe.js --unity <Unity 6 or 7 executable> --version <Editor version> [--production-package]
+// node run-lifecycle-probe.js --unity <Unity 6 or 7 executable> --version <Editor version> [--production-package [--play-session-proof]]
 // Creates a disposable project; never loads or closes a user project.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawn } = require('child_process');
+const { execFileSync, spawn } = require('child_process');
+const { isDeepStrictEqual } = require('util');
+
+// Reads the saved profiler capture offline with the shipped sessions CLI after the owned Editor exits.
+function verifySessionsCli(projectPath, capture) {
+	if (!capture) return { passed: false, checks: { profilerCaptureEvent: false } };
+	const cli = path.resolve(__dirname, '../../unity-cursor-toolkit/out/sessions/cli.js');
+	const run = (...args) => JSON.parse(execFileSync(process.execPath, [cli, ...args], { encoding: 'utf8' }));
+	const id = capture.sessionId, exportPath = path.join(projectPath, 'ProfilerExport');
+	const savedFile = path.join(projectPath, 'Library/UnityCursorToolkit/ProfilerSessions/saved', id + '.json');
+	const unpathed = session => ({ ...session, sessionPath: '', consoleTranscriptPath: '' });
+	const listed = run('list', '--project', projectPath).sessions;
+	const { session } = run('read', '--project', projectPath, '--id', id);
+	const { consoleTranscript } = run('console', '--project', projectPath, '--id', id);
+	const exported = run('export', '--project', projectPath, '--id', id, '--out', exportPath, '--include-console');
+	const reopened = run('read', '--project', exportPath, '--id', id).session;
+	const reopenedConsole = run('console', '--project', exportPath, '--id', id).consoleTranscript;
+	const { comparison } = run('compare', '--project', projectPath, '--id', id, '--other-id', id, '--other-project', exportPath);
+	const checks = {
+		listSaved: listed.length === 1 && listed[0].id === id && listed[0].kind === 'saved',
+		readIdentity: session.id === id && session.capturedUtc === capture.capturedUtc && session.mode === 'play',
+		// The probe changed the active scene after this capture; saved and exported copies must keep the captured scene set.
+		sceneMetadata: capture.loadedScenes.length === 3 && session.activeScene === capture.activeScene && isDeepStrictEqual(session.loadedScenes, capture.loadedScenes)
+			&& reopened.activeScene === capture.activeScene && isDeepStrictEqual(reopened.loadedScenes, capture.loadedScenes),
+		readMatchesSavedFile:isDeepStrictEqual(session, JSON.parse(fs.readFileSync(savedFile, 'utf8'))),
+		consoleMarker: consoleTranscript.sessionId === id && consoleTranscript.entryCount === session.consoleEntryCount
+			&& Object.values(consoleTranscript.groups).some(group => String(group.message).includes('UCT_PLAY_SESSION_PROOF_ERROR')),
+		exportIncludesConsole: exported.success === true && exported.id === id && exported.includesConsole === true,
+		reopenMatches: isDeepStrictEqual(reopened, unpathed(session)) && isDeepStrictEqual(reopenedConsole, { ...consoleTranscript, transcriptPath: '' }),
+		compareIdentity: comparison.before.id === id && comparison.after.id === id && comparison.counters.every(item => item.averageDelta === null || item.averageDelta === 0)
+	};
+	const statuses = rows => rows.map(item => ({ name: item.name, unit: item.unit, status: item.before.status, sampleCount: item.before.sampleCount, avg: item.before.avg }));
+	return { passed: Object.values(checks).every(Boolean), checks, counters: statuses(comparison.counters), frameTimings: statuses(comparison.frameTimings) };
+}
 
 async function main() {
 	const unityArgument = process.argv.indexOf('--unity');
@@ -19,6 +52,8 @@ async function main() {
 	if (statics && (!production || !['6000.3.9f1', '6000.6.9f1'].includes(version))) throw new Error('--static-snapshot-proof requires Unity 6000.3.9f1 or 6000.6.9f1 and --production-package.');
 	const consoleBaseline = process.argv.includes('--console-reset-baseline');
 	if (consoleBaseline && !production) throw new Error('--console-reset-baseline requires --production-package.');
+	const playSession = process.argv.includes('--play-session-proof');
+	if (playSession && (!production || statics || consoleBaseline)) throw new Error('--play-session-proof requires --production-package alone.');
 	let omittedModules = [];
 	const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-unity7-lifecycle-'));
 	const eventsPath = path.join(fixture, 'events.jsonl');
@@ -71,17 +106,17 @@ async function main() {
 				fs.writeFileSync(consolePath, text.replace(current, '\t\t\tResetBuffer();'));
 			}
 			fs.mkdirSync(path.join(fixture, 'Assets/Reloadable/Editor'), { recursive: true });
-			if (!statics) fs.writeFileSync(path.join(fixture, 'Assets/Editor/UCT.CoordinatorProof.asmdef'), JSON.stringify({ name: 'UCT.CoordinatorProof', includePlatforms: ['Editor'] }));
+			if (!statics && !playSession) fs.writeFileSync(path.join(fixture, 'Assets/Editor/UCT.CoordinatorProof.asmdef'), JSON.stringify({ name: 'UCT.CoordinatorProof', includePlatforms: ['Editor'] }));
 			fs.writeFileSync(path.join(fixture, 'Assets/Reloadable/Editor/UCT.ReloadableProof.asmdef'), JSON.stringify({ name: 'UCT.ReloadableProof', references: ['UnityCursorToolkit.Editor'], includePlatforms: ['Editor'] }));
 			fs.writeFileSync(path.join(fixture, 'Assets/Reloadable/Editor/ReloadableHandler.cs'), 'using System; using UnityCursorToolkit.Core; [MCPTool("uct_lifecycle_fixture")] public sealed class ReloadableHandler : IToolHandler { public const int Revision = 0; public readonly string InstanceId = Guid.NewGuid().ToString("N"); public string ToolName => "uct_lifecycle_fixture"; public string Description => "Disposable reload fixture"; public string HandleCommand(string json) { return "{\\"success\\":true,\\"revision\\":" + Revision + ",\\"instance\\":\\"" + InstanceId + "\\"}"; } }'.replace(/\\"/g, '\\"'));
 		}
 		fs.writeFileSync(path.join(fixture, 'ProjectSettings/ProjectVersion.txt'), 'm_EditorVersion: ' + version + '\n');
-		const probe = statics ? 'StaticSnapshotProbe' : production ? 'ProductionLifecycleProbe' : 'LifecycleProbe';
+		const probe = statics ? 'StaticSnapshotProbe' : playSession ? 'PlaySessionMonitorProbe' : production ? 'ProductionLifecycleProbe' : 'LifecycleProbe';
 		fs.copyFileSync(path.join(__dirname, probe + '.cs'), path.join(fixture, 'Assets/Editor/' + probe + '.cs'));
 		if (!production) fs.writeFileSync(path.join(fixture, 'Assets/Editor/RecompiledMarker.cs'), 'public static class RecompiledMarker { public const int Revision = 0; }');
 		const child = spawn(unityPath, ['-batchmode', ...(production ? [] : ['-nographics']), '-projectPath', fixture,
 			'-executeMethod', probe + '.Run', '-logFile', logPath], {
-			env: { ...process.env, UCT_LIFECYCLE_EVIDENCE_PATH: eventsPath, UCT_LIFECYCLE_EDITOR_VERSION: version, UCT_STATICS_TRANSITION_PROOF: staticsTransitions ? '1' : '0' }, windowsHide: true, stdio: 'ignore'
+			env: { ...process.env, UCT_LIFECYCLE_EVIDENCE_PATH: eventsPath, UCT_LIFECYCLE_EDITOR_VERSION: version, UCT_STATICS_TRANSITION_PROOF: staticsTransitions ? '1' : '0', UCT_PLAY_SESSION_PROOF: playSession ? '1' : '0' }, windowsHide: true, stdio: 'ignore'
 		});
 		fs.writeFileSync(eventsPath + '.owner', String(child.pid));
 		console.log(JSON.stringify({ pid: child.pid, projectPath: fixture, unityPath }));
@@ -130,9 +165,16 @@ async function main() {
 				? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, cleanEvent(item)])) : value;
 		for (let index = 0; index < events.length; index++) events[index] = cleanEvent(events[index]);
 		const ownerEvents = events.filter(event => event.pid === child.pid);
+		let sessionsCli;
+		if (playSession && outcome.normalExit) {
+			try { sessionsCli = verifySessionsCli(fixture, ownerEvents.find(event => event.callback === 'profilerCapture')); }
+			catch (error) { sessionsCli = { passed: false, error: sanitize(String(error.stderr || error.message)) }; }
+		}
 		const completed = statics ? ownerEvents.some(event => event.callback === 'complete' && event.passed === true)
 			&& ownerEvents.some(event => event.callback === (staticsTransitions ? 'transitionMeasurement' : 'snapshotMeasurement'))
-			&& (!staticsTransitions || ownerEvents.some(event => event.callback === 'capWarningEvidence' && event.count === event.expected)) : ownerEvents.some(event => event.callback === 'complete')
+			&& (!staticsTransitions || ownerEvents.some(event => event.callback === 'capWarningEvidence' && event.count === event.expected)) : playSession
+			? ['errorSnapshot', 'compare', 'profilerCapture', 'sessionClosed'].every(callback => ownerEvents.some(event => event.callback === callback))
+				&& ownerEvents.some(event => event.callback === 'complete' && event.passed === true) && sessionsCli?.passed === true : ownerEvents.some(event => event.callback === 'complete')
 			&& (production
 				? [0, 1, 2].every(revision => ownerEvents.some(event => event.callback === 'networkVerified' && event.revision === revision))
 					&& ownerEvents.some(event => event.callback === 'joinFailureVisible')
@@ -140,15 +182,15 @@ async function main() {
 				: [1, 2].every(revision => ownerEvents.some(event => event.callback === 'revisionObserved' + revision))
 					&& ownerEvents.some(event => event.callback === 'playMode:EnteredPlayMode' && event.domainReloadDisabled));
 		const report = {
-			observedAt: new Date().toISOString(), consoleResetBaseline: consoleBaseline, fixture: statics ? (staticsTransitions ? 'canonical package and sample Assets copy with owned fast/cap/Mono transition fixtures' : 'canonical package and sample Assets copy with static owner fixtures; no play transitions') : production ? 'canonical package snapshot, only separate Assets handler recompiled' : 'standalone, no toolkit package', pid: child.pid,
-			editorVersion: version, ...(statics ? { omittedSampleModules: omittedModules } : {}), outcome, completed, readinessClaim: false, events,
+			observedAt: new Date().toISOString(), consoleResetBaseline: consoleBaseline, fixture: playSession ? 'canonical package snapshot; session_monitor and profiler_snapshot driven through MCPBridge with domain reload on Play; sessions CLI after exit' : statics ? (staticsTransitions ? 'canonical package and sample Assets copy with owned fast/cap/Mono transition fixtures' : 'canonical package and sample Assets copy with static owner fixtures; no play transitions') : production ? 'canonical package snapshot, only separate Assets handler recompiled' : 'standalone, no toolkit package', pid: child.pid,
+			editorVersion: version, ...(statics ? { omittedSampleModules: omittedModules } : {}), ...(playSession ? { sessionsCli } : {}), outcome, completed, readinessClaim: false, events,
 			passed: completed && outcome.normalExit && outcome.code === 0,
 			deadlines: { startupSeconds: 180, executionSeconds: 90, normalExitGraceSeconds: 15 },
-			scope: statics ? (staticsTransitions ? `Owned Unity ${version} transition proof; no native CI, other Editor or reset-to-default guarantee.` : `Unity ${version}: exact sample Assets copy plus owner fixtures. Cooperative scan timing; no play-mode diff, native CI or other Editor guarantee.`) : 'Single installed Editor observation. Callback order is evidence, not a general lifecycle guarantee. Production frame delivery does not prove viewport pixel validity.'
+			scope: playSession ? `Owned Unity ${version} session_monitor journal and profiler_snapshot current/save/read/console proof, with offline sessions CLI list/read/console/export/reopen. Standalone players and other runtimes are not covered.` : statics ? (staticsTransitions ? `Owned Unity ${version} transition proof; no native CI, other Editor or reset-to-default guarantee.` : `Unity ${version}: exact sample Assets copy plus owner fixtures. Cooperative scan timing; no play-mode diff, native CI or other Editor guarantee.`) : 'Single installed Editor observation. Callback order is evidence, not a general lifecycle guarantee. Production frame delivery does not prove viewport pixel validity.'
 		};
 		const stamp = report.observedAt.replace(/[:.]/g, '-');
 		const prefix = version.startsWith('7000.') ? 'unity7' : 'unity6';
-		const output = path.join(__dirname, 'results', (statics ? (staticsTransitions ? 'statics-transitions-' : 'statics-snapshot-') : consoleBaseline ? prefix + '-console-reset-baseline-' : production ? prefix + '-package-lifecycle-' : prefix + '-lifecycle-') + stamp);
+		const output = path.join(__dirname, 'results', (playSession ? prefix + '-play-session-' : statics ? (staticsTransitions ? 'statics-transitions-' : 'statics-snapshot-') : consoleBaseline ? prefix + '-console-reset-baseline-' : production ? prefix + '-package-lifecycle-' : prefix + '-lifecycle-') + stamp);
 		fs.mkdirSync(output, { recursive: true });
 		fs.writeFileSync(path.join(output, 'observation.json'), JSON.stringify(report, null, 2) + '\n');
 		fs.writeFileSync(path.join(output, 'events.jsonl'), events.map(event => JSON.stringify(event)).join('\n') + '\n');

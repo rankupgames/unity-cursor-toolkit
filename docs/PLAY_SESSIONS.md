@@ -62,7 +62,8 @@ type or a static initializer. Arrays and exact .NET `List`, `Dictionary`,
 `HashSet`, `Queue`, and `Stack` types are compared by element count. The Unity
 window shows each field's before and after fingerprints or the reason it was
 unreadable or absent. The Editor keeps these results in memory.
-[Windows Unity 6.3 proof](../experiments/coreclr-package-audit/results/2026-11-28-6000.3.9f1-static-capture.json)
+[Windows Unity 6.3 proof](../experiments/coreclr-package-audit/results/2026-11-28-6000.3.9f1-static-capture.json),
+[Windows Unity 6.6 proof](../experiments/coreclr-package-audit/results/2026-11-30-6000.6.9f1-static-capture.json)
 
 ## Snapshot meaning
 

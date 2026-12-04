@@ -1,0 +1,488 @@
+{
+  "capturedAt": "2026-11-30T06:43:53.578Z",
+  "cliVersion": "1.0.0-beta.12",
+  "platform": "windows-x64",
+  "binarySha256": "3010efdd511df0ca631ba3d51e720afd0cfb19d6446bbf6fd38db39d78cfef6d",
+  "release": {
+    "date": "2026-09-30",
+    "source": "https://docs.unity.com/en-us/unity-cli/release-notes/2026.md",
+    "installTimeAgeVerified": true,
+    "releaseDate": {
+      "checkedAt": "2026-11-30T06:40:27.627Z",
+      "serverDate": "Sun, 29 Nov 2026 17:24:04 GMT",
+      "ageSeconds": 5246644
+    },
+    "availableVersions": [
+      {
+        "version": "1.0.0-beta.17",
+        "date": "2026-11-05"
+      },
+      {
+        "version": "1.0.0-beta.16",
+        "date": "2026-11-03"
+      },
+      {
+        "version": "1.0.0-beta.15",
+        "date": "2026-10-29"
+      },
+      {
+        "version": "1.0.0-beta.14",
+        "date": "2026-10-21"
+      },
+      {
+        "version": "1.0.0-beta.13",
+        "date": "2026-10-07"
+      },
+      {
+        "version": "1.0.0-beta.12",
+        "date": "2026-09-30"
+      },
+      {
+        "version": "1.0.0-beta.11",
+        "date": "2026-09-22"
+      },
+      {
+        "version": "1.0.0-beta.10",
+        "date": "2026-09-14"
+      },
+      {
+        "version": "1.0.0-beta.9",
+        "date": "2026-09-08"
+      },
+      {
+        "version": "1.0.0-beta.8",
+        "date": "2026-09-02"
+      },
+      {
+        "version": "1.0.0-beta.6",
+        "date": "2026-08-21"
+      },
+      {
+        "version": "1.0.0-beta.5",
+        "date": "2026-08-13"
+      },
+      {
+        "version": "1.0.0-beta.4",
+        "date": "2026-08-12"
+      },
+      {
+        "version": "1.0.0-beta.3",
+        "date": "2026-07-23"
+      },
+      {
+        "version": "1.0.0-beta.2",
+        "date": "2026-07-16"
+      },
+      {
+        "version": "1.0.0-beta.1",
+        "date": "2026-06-30"
+      }
+    ],
+    "installation": {
+      "method": "isolated official standalone binary; no installer, PATH or receipt changes",
+      "installedAt": "2026-11-30T06:40:29.807Z",
+      "manifestUrl": "https://public-cdn.cloud.unity3d.com/hub/prod/cli/1.0.0-beta.12/latest.json",
+      "manifestSha256": "ee9392fd100a5296f6c7b1c6d8ed4a945f4a4b3af7c98dba3e7b1f9ee1dd89c8",
+      "binaryUrl": "https://public-cdn.cloud.unity3d.com/hub/prod/cli/1.0.0-beta.12/unity-windows-x64.exe",
+      "binarySize": 27873200,
+      "binarySha256": "3010efdd511df0ca631ba3d51e720afd0cfb19d6446bbf6fd38db39d78cfef6d",
+      "age": {
+        "checkedAt": "2026-11-30T06:40:27.862Z",
+        "lastModified": "Thu, 01 Oct 2026 11:32:40 GMT",
+        "serverDate": "Mon, 30 Nov 2026 06:40:30 GMT",
+        "ageSeconds": 5166467.861999989
+      },
+      "downloadAge": {
+        "checkedAt": "2026-11-30T06:40:27.945Z",
+        "lastModified": "Thu, 01 Oct 2026 11:32:40 GMT",
+        "serverDate": "Mon, 30 Nov 2026 06:40:30 GMT",
+        "ageSeconds": 5166467.944999933
+      },
+      "signature": {
+        "status": "Valid",
+        "subject": "CN=Unity Technologies SF, O=Unity Technologies SF, L=San Francisco, S=California, C=US, SERIALNUMBER=3183233, OID.2.5.4.15=Private Organization, OID.1.3.6.1.4.1.311.60.2.1.2=California, OID.1.3.6.1.4.1.311.60.2.1.3=US"
+      }
+    }
+  },
+  "editor": {
+    "version": "6000.3.9f1",
+    "productVersion": "6000.3.9f1_7a9955a4f2fa"
+  },
+  "pipeline": {
+    "pin": "0.8.0-exp.1",
+    "eligibility": {
+      "ok": true,
+      "packageVersion": "0.8.0-exp.1",
+      "declaredEditorVersion": "6000.3.9f1",
+      "minimumEditorVersion": "6000.0",
+      "publishedAt": "2026-09-25T18:42:14.022Z",
+      "checkedAt": "2026-11-30T06:40:31.939Z",
+      "ageMs": 5659097917,
+      "registryUrl": "https://packages.unity.com/com.unity.pipeline",
+      "httpDate": "Mon, 30 Nov 2026 06:40:34 GMT"
+    },
+    "provenance": [
+      {
+        "name": "com.unity.pipeline",
+        "version": "0.8.0-exp.1",
+        "publishedAt": "2026-09-25T18:42:14.022Z",
+        "ageDays": 65,
+        "shasum": "62c08c808737255821f3449466689a527a2eea50",
+        "tarballOrigin": "https://download.packages.unity.com"
+      },
+      {
+        "name": "com.unity.nuget.mono-cecil",
+        "version": "1.11.6",
+        "publishedAt": "2025-10-02T12:33:45.635Z",
+        "ageDays": 423,
+        "shasum": "ecb9724e46fff855c46a4f37f0a3377a3cfffc06",
+        "tarballOrigin": "https://download.packages.unity.com"
+      },
+      {
+        "name": "com.unity.nuget.newtonsoft-json",
+        "version": "3.2.2",
+        "publishedAt": "2025-10-27T15:08:09.769Z",
+        "ageDays": 398,
+        "shasum": "4dfd81071c6475bb9c114f920bfb4e3fc5e28c6a",
+        "tarballOrigin": "https://download.packages.unity.com"
+      }
+    ],
+    "manifest": "owned temporary fixture only: exact registry pins from the 2026-10-08 lock",
+    "lockMatchesOctober8": true,
+    "lockComparison": [
+      {
+        "packageId": "com.unity.ext.nunit",
+        "october8": {
+          "version": "2.0.5",
+          "source": "builtin"
+        },
+        "now": {
+          "version": "2.0.5",
+          "source": "builtin"
+        }
+      },
+      {
+        "packageId": "com.unity.modules.hierarchycore",
+        "october8": {
+          "version": "1.0.0",
+          "source": "builtin"
+        },
+        "now": {
+          "version": "1.0.0",
+          "source": "builtin"
+        }
+      },
+      {
+        "packageId": "com.unity.modules.imageconversion",
+        "october8": {
+          "version": "1.0.0",
+          "source": "builtin"
+        },
+        "now": {
+          "version": "1.0.0",
+          "source": "builtin"
+        }
+      },
+      {
+        "packageId": "com.unity.modules.imgui",
+        "october8": {
+          "version": "1.0.0",
+          "source": "builtin"
+        },
+        "now": {
+          "version": "1.0.0",
+          "source": "builtin"
+        }
+      },
+      {
+        "packageId": "com.unity.modules.jsonserialize",
+        "october8": {
+          "version": "1.0.0",
+          "source": "builtin"
+        },
+        "now": {
+          "version": "1.0.0",
+          "source": "builtin"
+        }
+      },
+      {
+        "packageId": "com.unity.modules.physics",
+        "october8": {
+          "version": "1.0.0",
+          "source": "builtin"
+        },
+        "now": {
+          "version": "1.0.0",
+          "source": "builtin"
+        }
+      },
+      {
+        "packageId": "com.unity.modules.screencapture",
+        "october8": {
+          "version": "1.0.0",
+          "source": "builtin"
+        },
+        "now": {
+          "version": "1.0.0",
+          "source": "builtin"
+        }
+      },
+      {
+        "packageId": "com.unity.modules.ui",
+        "october8": {
+          "version": "1.0.0",
+          "source": "builtin"
+        },
+        "now": {
+          "version": "1.0.0",
+          "source": "builtin"
+        }
+      },
+      {
+        "packageId": "com.unity.modules.uielements",
+        "october8": {
+          "version": "1.0.0",
+          "source": "builtin"
+        },
+        "now": {
+          "version": "1.0.0",
+          "source": "builtin"
+        }
+      },
+      {
+        "packageId": "com.unity.nuget.mono-cecil",
+        "october8": {
+          "version": "1.11.6",
+          "source": "registry",
+          "url": "https://packages.unity.com"
+        },
+        "now": {
+          "version": "1.11.6",
+          "source": "registry",
+          "url": "https://packages.unity.com"
+        }
+      },
+      {
+        "packageId": "com.unity.nuget.newtonsoft-json",
+        "october8": {
+          "version": "3.2.2",
+          "source": "registry",
+          "url": "https://packages.unity.com"
+        },
+        "now": {
+          "version": "3.2.2",
+          "source": "registry",
+          "url": "https://packages.unity.com"
+        }
+      },
+      {
+        "packageId": "com.unity.pipeline",
+        "october8": {
+          "version": "0.8.0-exp.1",
+          "source": "registry",
+          "url": "https://packages.unity.com"
+        },
+        "now": {
+          "version": "0.8.0-exp.1",
+          "source": "registry",
+          "url": "https://packages.unity.com"
+        }
+      },
+      {
+        "packageId": "com.unity.test-framework",
+        "october8": {
+          "version": "1.6.0",
+          "source": "builtin"
+        },
+        "now": {
+          "version": "1.6.0",
+          "source": "builtin"
+        }
+      }
+    ],
+    "installedPipelineVersion": "0.8.0-exp.1"
+  },
+  "fixture": {
+    "command": "proof_echo",
+    "source": "experiments/unity-cli-baseline/registered-command-fixture/Assets/Editor/RegisteredCommandProof.cs",
+    "behavior": "bounded integer in, deterministic object out, progress and log markers; no authoring writes"
+  },
+  "redactions": [
+    "repository, user, temp and owned roots",
+    "Editor roots from installed inventory",
+    "isolated CLI directory",
+    "OS-user/host identifiers",
+    "credential/identity log lines",
+    "Editor log reduced to proof, identity, package, compile and exit markers"
+  ],
+  "isolation": {
+    "profileRegularFilesUnchanged": true,
+    "upmCache": "owned temporary directory",
+    "rawEvidence": "owned temporary directory only",
+    "backgroundHelpersDisabled": [
+      "update check",
+      "crash reporting",
+      "consent prompt",
+      "Editor identity server",
+      "auth broker",
+      "missing-tool install"
+    ]
+  },
+  "records": [
+    {
+      "name": "registered json cold",
+      "args": [
+        "run",
+        "<owned>\\project",
+        "--command",
+        "proof_echo",
+        "--timeout",
+        "900",
+        "--log-file",
+        "<owned>\\logs\\registered json cold.log",
+        "--no-tail",
+        "--no-accelerator",
+        "--non-interactive",
+        "--no-log-proxy",
+        "--no-banner",
+        "--format",
+        "json",
+        "--",
+        "--value",
+        "21"
+      ],
+      "exitCode": 0,
+      "signal": null,
+      "durationMs": 99329,
+      "stdout": "{\n  \"success\": true,\n  \"command\": \"run\",\n  \"data\": {\n    \"projectPath\": \"<owned>\\\\project\",\n    \"command\": \"proof_echo\",\n    \"parameters\": {\n      \"value\": \"21\"\n    },\n    \"result\": {\n      \"completed\": true,\n      \"value\": 21,\n      \"doubled\": 42\n    },\n    \"reusedRunningEditor\": false,\n    \"logFileApplied\": true,\n    \"success\": true\n  },\n  \"errors\": [],\n  \"warnings\": []\n}\n",
+      "stderr": "",
+      "stdoutIsCompleteFraming": true,
+      "frameCount": 1,
+      "editorLogMarkers": [
+        "com.unity.pipeline@0.8.0-exp.1 (location: <owned>\\project\\Library\\PackageCache\\com.unity.pipeline@62c08c808737)",
+        "[RegisteredCommandProof] start|21",
+        "[RegisteredCommandProof] finish|21"
+      ],
+      "observedProcessNames": [
+        "Unity.exe",
+        "unity.exe"
+      ],
+      "leftoverProcessCount": 0
+    },
+    {
+      "name": "registered ndjson warm",
+      "args": [
+        "run",
+        "<owned>\\project",
+        "--command",
+        "proof_echo",
+        "--timeout",
+        "300",
+        "--log-file",
+        "<owned>\\logs\\registered ndjson warm.log",
+        "--no-tail",
+        "--no-accelerator",
+        "--non-interactive",
+        "--no-log-proxy",
+        "--no-banner",
+        "--format",
+        "ndjson",
+        "--",
+        "--value",
+        "7"
+      ],
+      "exitCode": 0,
+      "signal": null,
+      "durationMs": 43398,
+      "stdout": "{\"type\":\"result\",\"success\":true,\"command\":\"run\",\"data\":{\"projectPath\":\"<owned>\\\\project\",\"command\":\"proof_echo\",\"parameters\":{\"value\":\"7\"},\"result\":{\"completed\":true,\"value\":7,\"doubled\":14},\"reusedRunningEditor\":false,\"logFileApplied\":true},\"errors\":[],\"warnings\":[]}\n",
+      "stderr": "",
+      "stdoutIsCompleteFraming": true,
+      "frameCount": 1,
+      "editorLogMarkers": [
+        "com.unity.pipeline@0.8.0-exp.1 (location: <owned>\\project\\Library\\PackageCache\\com.unity.pipeline@62c08c808737)",
+        "[RegisteredCommandProof] start|7",
+        "[RegisteredCommandProof] finish|7"
+      ],
+      "observedProcessNames": [
+        "Unity.exe",
+        "unity.exe"
+      ],
+      "leftoverProcessCount": 0
+    },
+    {
+      "name": "registered out-of-range argument",
+      "args": [
+        "run",
+        "<owned>\\project",
+        "--command",
+        "proof_echo",
+        "--timeout",
+        "300",
+        "--log-file",
+        "<owned>\\logs\\registered out-of-range argument.log",
+        "--no-tail",
+        "--no-accelerator",
+        "--non-interactive",
+        "--no-log-proxy",
+        "--no-banner",
+        "--format",
+        "json",
+        "--",
+        "--value",
+        "1001"
+      ],
+      "exitCode": 6,
+      "signal": null,
+      "durationMs": 44452,
+      "stdout": "{\n  \"success\": false,\n  \"command\": \"run\",\n  \"data\": null,\n  \"errors\": [\n    {\n      \"code\": \"COMMAND_FAILED\",\n      \"message\": \"Pipeline server returned 400 Bad Request: Parameter Validation Failed. value must be 0-1000\"\n    }\n  ],\n  \"warnings\": []\n}\n",
+      "stderr": "",
+      "stdoutIsCompleteFraming": true,
+      "frameCount": 1,
+      "editorLogMarkers": [
+        "com.unity.pipeline@0.8.0-exp.1 (location: <owned>\\project\\Library\\PackageCache\\com.unity.pipeline@62c08c808737)",
+        "Command 'proof_echo' failed: value must be 0-1000"
+      ],
+      "observedProcessNames": [
+        "Unity.exe",
+        "unity.exe"
+      ],
+      "leftoverProcessCount": 0
+    },
+    {
+      "name": "unregistered name",
+      "args": [
+        "run",
+        "<owned>\\project",
+        "--command",
+        "proof_absent",
+        "--timeout",
+        "300",
+        "--log-file",
+        "<owned>\\logs\\unregistered name.log",
+        "--no-tail",
+        "--no-accelerator",
+        "--non-interactive",
+        "--no-log-proxy",
+        "--no-banner",
+        "--format",
+        "json",
+        "--"
+      ],
+      "exitCode": 6,
+      "signal": null,
+      "durationMs": 14220,
+      "stdout": "{\n  \"success\": false,\n  \"command\": \"run\",\n  \"data\": null,\n  \"errors\": [\n    {\n      \"code\": \"COMMAND_FAILED\",\n      \"message\": \"Pipeline server returned 400 Bad Request: Command Not Found. No command named 'proof_absent' is available. Available: [set_serialized_field, clear_baked_lighting, set_player_settings, remove_animation_curve, open_scene, set_selection, cancel_occlusion_bake, add_animator_transition, delete_gameobject, set_build_settings, get_player_settings, set_active, set_authoring_root, set_tags_layers, create_timeline, clear_occlusion_culling, set_layer, instantiate_prefab, add_component, cancel_lighting_bake, set_time_settings, bake_navmesh_surfaces, set_transform, get_lighting_settings, build, attach_script, write_text_file, get_navmesh_settings, remove_component, set_autotick, read_text_file, set_active_scene, wait_for, unpack_prefab, create_animation_clip, add_scene_to_build, switch_build_target, get_input_settings, find_gameobjects, get_timeline, set_input_settings, cancel_navmesh_bake, delete_asset, add_animator_state, create_scene, create_prefab_variant, package_add, get_component_properties, screenshot, get_graphics_settings, set_graphics_settings, list_open_scenes, get_tags_layers, rename_asset, get_performance_stats, get_quality_settings, audit, package_list, set_runtime_pipeline_settings, create_prefab, set_navmesh_settings, wait_status, build_status, batch, list_shaders, create_folder, test_status, set_audio_settings, menu, get_audio_settings, set_animation_curve, get_runtime_pipeline_settings, package_remove, set_lighting_settings, get_shader_properties, revert_prefab_overrides, editor_stop, switch_build_target_status, save_all, move_asset, wait_cancel, apply_prefab_overrides, reload_file_player_interpreter, set_parent, copy_asset, create_asset, get_serialized_fields, package_search, get_scene_hierarchy, set_component_properties, set_quality_settings, navmesh_bake_status, import_asset, occlusion_bake_status, set_import_settings, bake_occlusion_culling, list_build_profiles, get_build_settings, get_animation_clip, editor_play, get_time_settings, audit_status, set_physics_settings, capture_scene_view, recompile, clear_navmesh, add_animator_layer, search, capture_game_view, create_script, add_animator_parameter, save_prefab_contents, package_status, rename_gameobject, editor_focus, create_gameobjects, bake_navmesh, get_animator_controller, create_animator_controller, save_scene, editor_status, get_selection, recompile_status, find_assets, get_material_properties, get_physics_settings, add_timeline_track, create_gameobject, get_import_settings, add_timeline_clip, set_tag, set_material_properties, editor_pause, list_tests, run_script, remove_scene_from_build, package_resolve, bake_lighting, list_build_targets, run_tests, get_authoring_root, cancel_tests, lighting_bake_status, clear_console, eval_file, console_status, report_evals, cleanup_codereload, reload_file_editor_interpreter, codereload_status, simulate_pointer, runtime_status, quit, set_target_framerate, log, simulate_key, set_timescale, console, eval, reload_file, proof_echo]\"\n    }\n  ],\n  \"warnings\": []\n}\n",
+      "stderr": "",
+      "stdoutIsCompleteFraming": true,
+      "frameCount": 1,
+      "editorLogMarkers": [
+        "com.unity.pipeline@0.8.0-exp.1 (location: <owned>\\project\\Library\\PackageCache\\com.unity.pipeline@62c08c808737)"
+      ],
+      "observedProcessNames": [
+        "Unity.exe",
+        "unity.exe"
+      ],
+      "leftoverProcessCount": 0
+    }
+  ]
+}

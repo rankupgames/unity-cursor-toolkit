@@ -44,8 +44,9 @@ A verified band cell is limited to its listed exact observations. It does not ce
 | --- | --- | --- | --- |
 | 6000.3.9f1 | All pass | Editor/MCP exit 0, same-PID quitting, strict process query empty, real registry keys absent | [Final passing observation](../experiments/unity-compatibility/results/unity-6000-windows-smoke-2026-10-08T10-52-26-373Z.json) |
 | 7000.0.0a7 | All pass | Editor/MCP exit 0, same-PID quitting, strict process query empty, real registry keys absent | [Final passing observation](../experiments/unity-compatibility/results/unity-7000-windows-local-2026-10-08T10-53-27-759Z.json) |
+| 6000.6.9f1 (8c45277fb9c5) | All pass | Editor/MCP exit 0, same-PID quitting, strict process query empty, real registry keys absent | [Passing observation](../experiments/unity-compatibility/results/unity-6000-6-windows-local-2026-11-30T04-35-01-764Z.json) |
 
-Only these two definitive observations were imported. Both use atomic IPC publication, the corrected literal registry path, strict process-query output and ESRCH-only PID absence. No forced cleanup occurred. Their owned TEMP fixtures were removed.
+The 2026-10-08 observations are the first two imports. Both use atomic IPC publication, the corrected literal registry path, strict process-query output and ESRCH-only PID absence. No forced cleanup occurred. Their owned TEMP fixtures were removed.
 
 Two initial setup attempts failed before an Editor was spawned because the built-in module scan included .meta files. The initial report format did not yet distinguish requested versus observed version; its editorVersion is a request, not a runtime observation. The corrected scan requires directories.
 
@@ -56,6 +57,8 @@ Earlier successful-looking reports at 10:23, 10:30 and 10:32 used a JavaScript s
 The [registry regression](../experiments/unity-compatibility/results/registry-query-regression-2026-10-08T10-44-40-077Z.json) restores only the original query helper in a disposable runner. With a real owned registry sentinel present, it falsely passed with count zero; the corrected helper refused with count one. After deleting that exact sentinel, the corrected helper passed with count zero. The existing runtime test suite exercises the same actual CLI boundary; no test-only production export is added.
 
 A read-only historical cleanup reassessment is available with --verify-cleanup "<report.json>" --project "<owned-TEMP-fixture>". It verifies only the compatibility preference prefix, the exact saved PID and the supplied owned TEMP fixture scope. It does not start or stop an Editor, change preferences, alter the original observation or create importable compatibility evidence.
+
+On 2026-11-30, candidate unity-6000-6-windows-local passed on its first run with Mono runtime (isCoreCLR=false, hasDomainReload=true). Its Newtonsoft 3.2.2 fixture override came from an existing local project cache. No forced cleanup occurred. Its owned TEMP fixture was removed. It is the only 6.6-6.7 observation.
 
 No default-port, other-platform or whole-band support claim follows from these runs.
 
