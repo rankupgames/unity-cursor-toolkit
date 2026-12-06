@@ -16,7 +16,7 @@ Pass an existing verified download directory containing netcoredbg-win64.zip, LI
 
     node experiments/coreclr-debug-probe/run-debug-probe.js --unity <Unity.exe> --version 7000.0.0a7 --debugger-root <verified-directory>
 
-The eligible installation is Unity 7000.0.0a7, revision 581996e1a8f7, already installed through Unity Launcher. The first machine runs Windows 10 Enterprise 10.0.19045, x64, Intel i7-9700K. The installed windowsstandalonesupport contains win64_player_development_coreclr. Actual target core library, runtime version, Unity version, process architecture, and optimization mode are recorded before attachment; a mismatch stops that attempt.
+The runner checks Windows x64 and exact product metadata for the selected Editor. It accepts 7000.0.0a7 (`581996e1a8f7`), 7000.0.0a16 (`0745a91df592`), and 7000.0.0a23 (`44b2333ec962`). The Windows build support must include `win64_player_development_coreclr`. The runner records the target’s core library, runtime version, Unity version, process architecture, and optimization before attaching. An identity mismatch stops the attempt.
 
 The runner creates an empty manifest and ProjectVersion file in a disposable project. It compiles the Editor and player sources in one assembly; Editor source is wrapped with UNITY_EDITOR. Commands are saved in observation.json with stable path placeholders:
 
@@ -33,7 +33,7 @@ Only UCT_DEBUG_EVIDENCE and UCT_DEBUG_BUILD_RESULT are added to the target envir
 
 Startup and player build each have a 180-second deadline. DAP requests have a 10-second deadline, attach 30 seconds. The target exits normally after a stop file or 90 seconds; paused targets must first be detached/resumed. Failure cleanup sends detach, closes debugger input, then requests normal EditorApplication.Exit/Application.Quit. If a process remains live, the runner preserves its disposable project and reports it; it never closes a user project or claims successful cleanup.
 
-Results are local under results/unity7-netcoredbg-<UTC timestamp>/: observation.json, Editor/player DAP JSONL, engine output, build result, and sanitized Unity logs. Each acceptance behavior records pass/fail separately. The recommendation is stop until both eligible targets demonstrate all required behaviors and normal cleanup. A pass is feasibility evidence for this exact alpha and debugger release only.
+Results are local under `results/unity7-netcoredbg-<UTC timestamp>/`. The runner writes `observation.json`, Editor and player DAP JSONL, engine output, the build result, and sanitized Unity logs. It retains the disposable project for inspection. Stop until both targets demonstrate all required behaviors and exit normally. A pass applies to the tested Editor and debugger pair.
 
 Recorded outcome, 2026-10-08
 ----------------------------
@@ -47,3 +47,12 @@ Breakpoint hit, step over, step in, step out, locals inspection, and verified ma
 The initial results/unity7-netcoredbg-2026-10-08T05-59-08-370Z run failed before attachment because the empty fixture had no JsonUtility module and a build DTO used the wrong error-count type. The fixture was corrected to managed JSON output and the obsolete DTO removed. This initial setup failure is not debugger compatibility evidence.
 
 The real stdio protocol preflight passed initialize, initialized, disconnect(false), and debugger exit 0 without attaching to a target. No more attachment runs were attempted after the Editor/player native failure. Further work needs a separately reviewed diagnosis or a supported candidate combination. This issue ships no CoreCLR debugging and grants no permission to ship it.
+
+Recorded outcome, 2026-12-06
+----------------------------
+
+The Windows x64 follow-up used Unity `7000.0.0a16` (`0745a91df592`) and the same verified Samsung `3.2.0-1092` release. The Editor and a `Development|AllowDebugging` Win64 player both reported CoreCLR `10.0.10`. Both DAP sessions failed at `configurationDone` with `0x80004005`. The debugger exited normally in each case. Both Unity targets exited with `0xC0000354`, and no owned processes remained. The run did not reach breakpoints, stepping, locals, or verified detach. [Unity a16 release notes](https://unity.com/releases/editor/alpha/7000.0.0a16) · [Samsung release](https://github.com/Samsung/netcoredbg/releases/tag/3.2.0-1092)
+
+The same debugger on the same host attached to disposable standard .NET `10.0.10` and `10.0.11` console processes, enumerated threads, and detached. Both targets and the debugger exited with code 0. That verifies the debugger can attach to ordinary .NET on this host. The cause of the Unity attach failure remains undetermined. [Microsoft .NET 10 release metadata](https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json)
+
+Unity `7000.0.0a23` (`44b2333ec962`) reproduced the result on Windows x64 with the same netcoredbg release. The signed Editor and the `Development|AllowDebugging` Win64 player both reported CoreCLR `10.0.10`. The player build succeeded with zero errors. Both debugger sessions returned `0x80004005` at `configurationDone`. Both targets exited with `0xC0000354`, and the debugger processes exited with code 0. Neither session reached a breakpoint or verified detach. [Unity a23 release notes](https://unity.com/releases/editor/alpha/7000.0.0a23)

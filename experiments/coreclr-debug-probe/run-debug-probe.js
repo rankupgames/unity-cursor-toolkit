@@ -6,6 +6,11 @@ const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 const VERSION = '3.2.0-1092';
 const SHA256 = '3c410a45fa502415203a94fcb88654af65bf8e3dac158a5527a722e7a6b9274a';
+const REVIEWED_EDITORS = new Map([
+	['7000.0.0a7', '581996e1a8f7'],
+	['7000.0.0a16', '0745a91df592'],
+	['7000.0.0a23', '44b2333ec962']
+]);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 function argument(name) { const index = process.argv.indexOf(name); return index < 0 ? undefined : process.argv[index + 1]; }
 async function until(probe, milliseconds, label) {
@@ -196,14 +201,16 @@ async function attempt(mode, executable, args, fixture, debuggerPath, results) {
 }
 async function main() {
 	const unity = argument('--unity'), version = argument('--version'), debugRoot = argument('--debugger-root');
-	if (!unity || !fs.existsSync(unity) || version !== '7000.0.0a7' || !debugRoot) {
-		throw new Error('Pass --unity <installed executable> --version <7000.x version> --debugger-root <verified archive and extracted directory>.');
+	const revision = REVIEWED_EDITORS.get(version);
+	if (!unity || !fs.existsSync(unity) || !revision || !debugRoot) {
+		throw new Error('Pass --unity <exact executable> --version <' + [...REVIEWED_EDITORS.keys()].join('|')
+			+ '> --debugger-root <verified archive and extracted directory>.');
 	}
 	const metadata = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
 		'(Get-Item -LiteralPath $env:UCT_DEBUG_UNITY_EXE).VersionInfo.ProductVersion'],
 		{ env: { ...process.env, UCT_DEBUG_UNITY_EXE: unity }, encoding: 'utf8', windowsHide: true, timeout: 10000 });
 	const productVersion = metadata.stdout?.trim();
-	if (metadata.status !== 0 || productVersion !== version + '_581996e1a8f7' || os.arch() !== 'x64') {
+	if (metadata.status !== 0 || productVersion !== version + '_' + revision || os.arch() !== 'x64') {
 		throw new Error('Exact reviewed Unity revision or Windows x64 host identity does not match.');
 	}
 	const archive = path.join(debugRoot, 'netcoredbg-win64.zip');
@@ -216,7 +223,7 @@ async function main() {
 	const results = []; const processes = []; let cleanupAllowed = true;
 	const buildLog = path.join(fixture, 'build.log'), buildResultPath = path.join(fixture, 'build.json');
 	const observation = { observedAt: new Date().toISOString(), version, productVersion,
-		acquisition: 'Existing Unity Launcher installation; no Unity download by this experiment.', revision: '581996e1a8f7',
+		acquisition: 'Exact Unity executable supplied by the caller.', revision,
 		os: os.type() + ' ' + os.release(), arch: os.arch(), debugger: { release: VERSION, source: '9744e1f051866215611b8440c638042aa2aa2f72', sha256: SHA256 },
 		environment: Object.fromEntries(['DOTNET_EnableDiagnostics', 'COMPlus_EnableDiagnostics', 'DOTNET_EnableDiagnostics_Debugger', 'COMPlus_EnableDiagnostics_Debugger']
 			.map(name => [name, process.env[name] ?? null])), overrides: ['UCT_DEBUG_EVIDENCE', 'UCT_DEBUG_BUILD_RESULT'],
@@ -271,14 +278,7 @@ async function main() {
 			fs.writeFileSync(path.join(output, file), sanitize(fs.readFileSync(path.join(fixture, file), 'utf8')));
 		}
 		console.log(JSON.stringify({ output, passed: observation.passed, recommendation: observation.recommendation, cleanupAllowed }));
-		if (cleanupAllowed) {
-			const resolved = path.resolve(fixture);
-			if (!resolved.startsWith(path.resolve(os.tmpdir()) + path.sep) || !path.basename(resolved).startsWith('uct-coreclr-debug-')) {
-				throw new Error('Fixture cleanup escaped its temporary root.');
-			}
-			try { fs.rmSync(resolved, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); }
-			catch (error) { console.error('Owned fixture cleanup pending: ' + fixture + ': ' + error.message); }
-		} else console.error('Owned fixture remains live; no forced termination: ' + fixture);
+		if (!cleanupAllowed) { console.error('Owned fixture may have a running process: ' + fixture); }
 		if (!observation.passed) process.exitCode = 1;
 	}
 }
