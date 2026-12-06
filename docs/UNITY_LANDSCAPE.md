@@ -258,8 +258,9 @@ The `test` command rejects `--log-file` with exit 2. Exit codes 1, 3, 4, 7 and 1
 The extension's diagnostic backend uses the recorded `1.0.0-beta.12` pin.
 It invokes version and doctor through a shell-free Node
 adapter. CLI presence and version are independent of toolkit bridge health.
-Only a complete JSON envelope is accepted; the mixed build framing above fails
-closed. Native codes and raw exit/signal values remain in the typed result.
+The adapter accepts one complete JSON result. Structured builds use NDJSON
+with log tailing disabled and require a terminal result after any progress
+frames. Native codes and raw exit/signal values remain in the typed result.
 
 | Condition | Local code / source | Recovery and proof |
 |---|---|---|
@@ -281,9 +282,9 @@ closed. Native codes and raw exit/signal values remain in the typed result.
 | Non-specific CLI failure | operation_failed; native code and exit retained | Inspect source diagnostics; no invented native subtype |
 | Undocumented exit code | unknown_exit; native code, exit and streams retained | Inspect the pinned CLI output; recorded generic envelope with an injected unknown numeric exit protects this boundary |
 | Build support module missing | missing_module from Toolkit build preflight | Install the named module for the declared Editor version. The preflight checks the exact installation and stops before launching it. |
-| Build failure | invalid_output for mixed captures; operation_failed for the native target refusal | Inspect the build log. Additional native build failure classification is pending. |
+| Build failure | build_failed / BUILD_FAILED, exit 6 | Fix the errors in the Editor build log. A deliberate build failure on 6000.3.28f1 produced a complete NDJSON result and no Player. Mixed output and non-specific target refusals retain their own classifications. |
 | Multiple installations match the declared Editor | ambiguous_editor from build and test preflight | Correct the duplicate rows in `unity editors -i` before retrying. |
-| Authentication failure | Capture and specific classification pending | A generic COMMAND_FAILED does not identify an authentication error. |
+| Authentication failure | authentication_failed, exit 3 | Sign in again with an account that can access the operation. The signed-out beta.12 CLI returned a complete auth status with loggedIn false. |
 
 Streams are bounded to 1,048,576 characters each. Windows cancellation invokes
 `taskkill /PID <owned CLI PID> /T /F` directly and waits for utility success
