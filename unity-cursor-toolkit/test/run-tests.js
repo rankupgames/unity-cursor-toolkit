@@ -1133,6 +1133,24 @@ async function testUnityEditorLauncher() {
 		assert.strictEqual(resolved, expected);
 	});
 
+	test('resolves the exact project version in a custom Windows Unity Hub install directory', () => {
+		const projectPath = 'C:\\workspace\\CursorUnityTool';
+		const appData = 'C:\\Users\\developer\\AppData\\Roaming';
+		const expected = 'D:\\Unity Editors\\6000.3.9f1\\Editor\\Unity.exe';
+		const files = new Map([
+			[path.join(projectPath, 'ProjectSettings', 'ProjectVersion.txt'), 'm_EditorVersion: 6000.3.9f1\n'],
+			[path.win32.join(appData, 'UnityHub', 'secondaryInstallPath.json'), JSON.stringify('D:\\Unity Editors')]
+		]);
+		const resolved = resolveUnityEditorPath(projectPath, {
+			platform: 'win32',
+			env: { APPDATA: appData },
+			fileExists: candidate => candidate === expected,
+			readFile: candidate => files.get(candidate)
+		});
+
+		assert.strictEqual(resolved, expected);
+	});
+
 	test('normalizes UNITY_CURSOR_TOOLKIT_UNITY_PATH when it points at Unity.app', () => {
 		const appPath = '/Unity/Hub/Editor/6000.3.9f1/Unity.app';
 		const expected = path.join(appPath, 'Contents', 'MacOS', 'Unity');
@@ -1882,11 +1900,11 @@ async function testUnityEditorLauncher() {
 		};
 		try {
 			const hidden = await hideUnityEditor(23462, 'win32');
-				assert.strictEqual(hidden, true);
-				assert.match(hideScript, /MainWindowHandle -eq 0/);
-				assert.match(hideScript, /IsWindowVisible/);
-				assert.ok(hideScript.indexOf('ShowWindowAsync') < hideScript.indexOf('IsWindowVisible'), 'Windows hide must verify final visibility after requesting the hide');
-				assert.match(hideScript, /exit 0/);
+			assert.strictEqual(hidden, true);
+			assert.match(hideScript, /owner != processId/);
+			assert.match(hideScript, /Inspect\(\$p\.Id, \$true\)[\s\S]*Inspect\(\$p\.Id, \$false\)/);
+			assert.match(hideScript, /\$after\[0\] -eq 0 -or \$after\[1\] -ne 0/);
+			assert.match(hideScript, /exit 0/);
 		} finally {
 			childProcess.execFile = originalExecFile;
 		}
@@ -2204,6 +2222,28 @@ async function testConnectionTcp() {
 			conn.dispose();
 		} finally {
 			await closeServer(server);
+		}
+	});
+
+	await testAsync('connect continues to the Toolkit bridge when a listener closes without pong', async () => {
+		const otherListener = net.createServer(socket => socket.once('data', () => socket.end()));
+		const toolkitBridge = net.createServer(writePongOnPing);
+		const otherPort = await listenOnLocalhost(otherListener);
+		const toolkitPort = await listenOnLocalhost(toolkitBridge);
+		const conn = new ConnectionManager([otherPort, toolkitPort]);
+		let deadline;
+		try {
+			const result = await Promise.race([
+				conn.connect(),
+				new Promise((_, reject) => {
+					deadline = setTimeout(() => reject(new Error('Bridge scan stalled after the listener closed')), 5_000);
+				})
+			]);
+			assert.strictEqual(result, toolkitPort);
+		} finally {
+			clearTimeout(deadline);
+			conn.dispose();
+			await Promise.all([closeServer(otherListener), closeServer(toolkitBridge)]);
 		}
 	});
 
