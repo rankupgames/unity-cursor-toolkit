@@ -5895,6 +5895,65 @@ async function testUnityCliAdapter() {
 			assert.strictEqual(result.data.find(entry => entry.id === 'android')?.status, expectedStatus);
 		}
 	});
+	await testAsync('CLI build refuses a missing module before launching the exact Editor', async () => {
+		const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-build-module-'));
+		const settings = path.join(projectPath, 'ProjectSettings');
+		const inventory = baseline.records.find(item => item.args.join(' ') === 'editors -i --format json');
+		const editors = JSON.parse(inventory.stdout);
+		editors.data = editors.data.map(editor => ({ ...editor, location: process.execPath }));
+		let allowBuild = false;
+		const builds = [];
+		const adapter = new UnityCliAdapter(process.execPath);
+		adapter.invoke = async (command, args) => {
+			builds.push([command, ...args]);
+			if (command === 'version') { return replay(version, command, args); }
+			if (args[0] === '-i') { return replay({ ...inventory, stdout: JSON.stringify(editors) }, command, args); }
+			if (command === 'editors' && args[0] === 'module') {
+				const moduleList = baseline.records.find(item => item.args.slice(0, 4).join(' ') === [command, ...args].join(' ') && item.args.includes('--format'));
+				return replay(moduleList, command, args);
+			}
+			if (allowBuild && command === 'build') { return replay(proof('missing-module'), command, args); }
+			assert.fail('Unexpected process: ' + command);
+		};
+		const request = { projectPath, target: 'Android', outputPath: path.join(projectPath, 'Player.apk') };
+		try {
+			fs.mkdirSync(settings);
+			fs.writeFileSync(path.join(settings, 'ProjectVersion.txt'), 'm_EditorVersion: 6000.6.4f1\n');
+			const result = await adapter.build(request, { readOnly: false, timeoutMs: 5000 });
+			assert.strictEqual(result.ok, false);
+			assert.strictEqual(result.error.code, 'missing_module');
+			assert.strictEqual(result.error.editorVersion, '6000.6.4f1');
+			assert.strictEqual(result.error.moduleId, 'android');
+			assert.match(result.error.recovery, /Android Build Support for Unity 6000\.6\.4f1/);
+			assert.deepStrictEqual(builds, [['version'], ['editors', '-i'], ['editors', 'module', 'list', '6000.6.4f1']]);
+			builds.length = 0;
+			const refused = await adapter.build(request, { timeoutMs: 5000 });
+			assert.strictEqual(refused.error.code, 'policy_refused');
+			assert.deepStrictEqual(builds, []);
+			fs.writeFileSync(path.join(settings, 'ProjectVersion.txt'), 'm_EditorVersion: 6000.3.9f1\n');
+			allowBuild = true;
+			const invoked = await adapter.build(request, { readOnly: false, timeoutMs: 5000 });
+			assert.strictEqual(invoked.error.code, 'invalid_output');
+			assert.deepStrictEqual(builds, [['version'], ['editors', '-i'], ['editors', 'module', 'list', '6000.3.9f1'],
+				['build', projectPath, '--target', 'Android', '--editor-path', process.execPath, '--output-path', request.outputPath]]);
+			builds.length = 0;
+			fs.writeFileSync(path.join(settings, 'ProjectVersion.txt'), 'm_EditorVersion: 6000.6.999f1\n');
+			const missingEditor = await adapter.build(request, { readOnly: false, timeoutMs: 5000 });
+			assert.strictEqual(missingEditor.error.code, 'missing_editor');
+			assert.strictEqual(missingEditor.error.editorVersion, '6000.6.999f1');
+			assert.deepStrictEqual(builds, [['version'], ['editors', '-i']]);
+			builds.length = 0;
+			fs.writeFileSync(path.join(settings, 'ProjectVersion.txt'), 'm_EditorVersion: 6000.3.9f1\n');
+			const duplicate = editors.data.find(editor => editor.version === '6000.3.9f1');
+			editors.data.push({ ...duplicate, architecture: 'arm64' });
+			const ambiguousEditor = await adapter.build(request, { readOnly: false, timeoutMs: 5000 });
+			assert.strictEqual(ambiguousEditor.error.code, 'ambiguous_editor');
+			assert.strictEqual(ambiguousEditor.error.editorVersion, '6000.3.9f1');
+			assert.deepStrictEqual(builds, [['version'], ['editors', '-i']]);
+		} finally {
+			fs.rmSync(projectPath, { recursive: true, force: true });
+		}
+	});
 	const missingEditor = JSON.parse(fs.readFileSync(path.join(captures, '2026-10-08-cli-1.0.0-beta.12-windows-x64-missing-editor.json'), 'utf8'));
 	const acceptance = JSON.parse(fs.readFileSync(path.join(captures, '2026-11-30-cli-1.0.0-beta.12-windows-x64-acceptance.json'), 'utf8'));
 	test('fresh CLI acceptance capture omits the host GI cache path', () => {
