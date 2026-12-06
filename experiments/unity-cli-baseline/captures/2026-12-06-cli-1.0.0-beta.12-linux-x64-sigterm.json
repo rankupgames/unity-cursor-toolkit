@@ -1,0 +1,36 @@
+{
+  "capturedAt": "2026-12-06T08:10:17.416886+00:00",
+  "cliVersion": "1.0.0-beta.12",
+  "platform": "linux-x64",
+  "binarySha256": "12cadf5900c485cbd17ca207d87993bf9a7814c3ec826ba696bd7d80f62b1146",
+  "args": [
+    "mcp",
+    "--project-path",
+    "<fixture>",
+    "--format",
+    "ndjson",
+    "--non-interactive",
+    "--no-banner",
+    "--no-log-proxy"
+  ],
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+      "protocolVersion": "2024-11-05",
+      "capabilities": {},
+      "clientInfo": {
+        "name": "toolkit-contract-proof",
+        "version": "1"
+      }
+    }
+  },
+  "stdout": "{\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{\"listChanged\":true}},\"serverInfo\":{\"name\":\"unity-mcp\",\"version\":\"1.0.0-beta.12\"},\"instructions\":\"Always use the latest version of the Unity CLI unless you are told to use a specific version.\"},\"jsonrpc\":\"2.0\",\"id\":1}\n",
+  "stderr": "",
+  "stderrOmitted": true,
+  "waitStatus": -15,
+  "shellExitCode": 143,
+  "signalSent": "SIGTERM",
+  "ownedProcessExited": true
+}

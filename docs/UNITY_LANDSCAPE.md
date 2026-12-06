@@ -152,11 +152,57 @@ The [missing-Editor evidence](../experiments/unity-cli-baseline/captures/2026-10
 records arguments, both streams, exit code, and the complete empty fixture inputs. The fixture was removed afterward.
 It did not install the missing Editor or select a newer installed Editor.
 
-The current [CLI reference](https://docs.unity.com/en-us/unity-cli/unity-cli-reference#exit-codes)
-documents 0 success, 1 general error, 2 usage, 3 authentication/authorization, 4 missing configuration,
-6 incomplete/failed operation, 7 unavailable service or Editor connection, 8 completed tests with failures,
-130 interruption, and 143 termination. Baseline diagnostics observe 0 and 2; the missing-Editor proof observes 6.
-The old blanket test-failure code 6 below is not a current contract. The execution proof below observes test failure 8 and native Ctrl+C 130.
+#### Output formats by command
+
+The recorded root help and all ten subcommand help pages advertise Human, JSON, TSV, NDJSON, and GitHub.
+With stdout piped and no format flag, `editors -i` produced TSV.
+Automation should select a format explicitly. The streams below show how those flags behave on beta.12.
+
+| Command | JSON | NDJSON or stdio |
+| --- | --- | --- |
+| Root | `version` returned one envelope and accepted all five formats. | `version` returned one bare version object. |
+| `editors` | `editors -i` returned one envelope containing the inventory. | One row per Editor followed by a result with the inventory count. |
+| `open` | A missing exact Editor returned a failure envelope. | Missing project context returned a terminal failure result. |
+| `build` | Tailed Editor text and progress appeared before the result envelope. | `--no-tail` returned a progress frame and a terminal result in the recorded failed build. |
+| `run` | The registered command returned one envelope. | The registered command returned one terminal result without progress in the recorded run. |
+| `test` | One result envelope on stdout, with test logs on stderr. | The recorded Play Mode run streamed logs to stderr and reported its result through NUnit XML and the process exit. |
+| `pipeline` | `list-versions` returned one envelope containing the versions. | `list-versions` returned one bare record per version. |
+| `command` | Registered commands returned one result envelope. | The Pipeline delay streamed progress frames and a result. An offline listing returned one terminal failure. |
+| `list` | An offline project returned one failure envelope. | The same offline project returned one terminal failure. |
+| `status` | An offline project returned one failure envelope. | The same offline project returned one terminal failure. |
+| `mcp` | Its server uses JSON-RPC over stdio. | With `--format ndjson`, initialization still returned a JSON-RPC response over stdio. |
+
+Evidence includes the [Windows format captures](../experiments/unity-cli-baseline/captures/2026-12-06-cli-1.0.0-beta.12-windows-x64-command-formats.json),
+the [Linux failure frames](../experiments/unity-cli-baseline/captures/2026-12-06-cli-1.0.0-beta.12-linux-x64-command-failures.json),
+the [Linux MCP handshake](../experiments/unity-cli-baseline/captures/2026-12-06-cli-1.0.0-beta.12-linux-x64-sigterm.json),
+the [Windows build failure capture](../experiments/unity-cli-baseline/captures/2026-12-06-cli-1.0.0-beta.12-windows-x64-build-failure-ndjson.json),
+and the [Pipeline streaming proof](../experiments/pipeline-composition-spike/DECISION.md).
+
+#### Exit codes
+
+The meaning comes from the beta.12 binary's embedded reference, captured with `unity skill show` in the
+[Windows command capture](../experiments/unity-cli-baseline/captures/2026-12-06-cli-1.0.0-beta.12-windows-x64-command-formats.json).
+The last column records the process behavior covered by the dated invocations.
+
+| Code | Meaning in the installed beta.12 reference | Process observation |
+| --- | --- | --- |
+| 0 | Success | Version, Editor listing, and successful operations. |
+| 1 | General error | Windows owned process-tree termination returned 1. That run does not establish a native general-error envelope. |
+| 2 | Usage error | Invalid command and invalid option. |
+| 3 | Authentication failure | [Signed-out Linux auth status](../experiments/unity-cli-baseline/captures/2026-12-06-cli-1.0.0-beta.12-linux-x64-auth-signed-out.json) returned exit 3 with `loggedIn: false`. |
+| 4 | Precondition failed, such as license or floating-server configuration | Embedded reference only. `open` without a project returned 6. |
+| 6 | Command-specific failure | Missing exact Editor, failed build, test timeout, and a release query through a closed proxy. |
+| 7 | Transient network or service failure in cloud automation inventory | Embedded reference only. The release catalog probe returned 6. |
+| 8 | Tests ran and at least one failed | A deliberate failing Edit Mode test returned `TESTS_FAILED`. |
+| 9 | Timed out waiting for the shared install lock | Embedded reference only. |
+| 130 | Interrupted by Ctrl+C | Native Ctrl+C during a test invocation. |
+| 143 | Terminated by SIGTERM | The Linux MCP child ended on signal 15. Its shell-equivalent exit was 143. |
+
+Compared with the August snapshot below, the beta.12 help adds the GitHub output format, and a
+completed failing test exits 8. The pinned build uses 6 for an incomplete test run. The newer
+[Unity exit-code reference](https://docs.unity.com/en-us/unity-cli/reference/output-formats#exit-codes)
+lists 11 for missing resources. The embedded beta.12 table omits 11, and the pinned missing-Editor
+proof returned 6.
 
 The [exact-version fixture source](../experiments/unity-cli-baseline/fixture/Assets/Editor/CliProof.cs)
 and [proof runner](../experiments/unity-cli-baseline/capture-proof.js) add no production backend.
@@ -251,7 +297,7 @@ The root, open, build, run, test and module-list help output is byte-identical t
 | `build --target iOS` without a method or profile | Exit 2, COMMAND_FAILED; desktop-target refusal; no Editor started | Same outcome as the October 9 Android case |
 | `build --target iOS --execute-method` | Exit 6; only `6000.3.28f1` started; the log reports unsupported build target | No alternate launch of `6000.3.9f1`; the CLI error does not name the missing module |
 
-The `test` command rejects `--log-file` with exit 2. Exit codes 1, 3, 4, 7 and 143 remain documented only. Exit 130 remains observed only on October 8.
+The `test` command rejects `--log-file` with exit 2. See the [pinned exit-code table](#exit-codes) for the other recorded outcomes.
 
 ### Adapter failure matrix
 
@@ -339,8 +385,8 @@ branch, commit, or changeset selection). `build` is a local batch-mode build wit
 behavior: Editor selection, build target and output, Android signing, APK/AAB/Android Studio export, version codes,
 symbols, target SDK, Git-derived versioning, and dirty-worktree rejection unless explicitly allowed. `run` gives batch
 mode, streamed logs, the Editor exit code, or a registered `[CliCommand]` headlessly with `--command`. `test` covers
-Edit Mode and Play Mode with filters, Editor version, path, and architecture selection, NUnit XML, timeout, and
-operation-failed exit code `6` on test failure.
+Edit Mode and Play Mode with filters, Editor version, path, architecture selection, NUnit XML, and timeout.
+The [pinned exit-code table](#exit-codes) distinguishes a failed test from an incomplete run.
 
 **Accounts, licensing, connected Editors, agents.** `auth` (browser sign-in, status, sign-out), `license` (list,
 inspect, activate, and return Personal, serial, floating, and offline licenses), `cloud` (sign-in state, organization
