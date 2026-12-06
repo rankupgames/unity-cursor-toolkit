@@ -35,11 +35,17 @@ lists the same metadata.
 Use a canonical name to select an origin explicitly. A bare-name collision
 selects the toolkit tool when present; other collisions return
 `ambiguous_tool` with canonical candidates. Unknown names return
-`unknown_tool` with the canonical catalog. The approved Pipeline discovery
-provider also registers `pipeline.commands`; Assistant remains unavailable.
+`unknown_tool` with the canonical catalog. The Pipeline provider registers
+`pipeline.commands`.
 
-Read-only checks use the resolved canonical identity. Unclassified origins
-are refused before backend calls, including requests with `dryRun: true`.
+Set `UNITY_CURSOR_TOOLKIT_MCP_READ_ONLY=1` on the MCP server process. The
+server checks the resolved canonical name and refuses unclassified tools
+before backend calls, including requests with `dryRun: true`. Verification
+covers the Toolkit router and Pipeline
+provider with Editor and CLI call counters. The Assistant command refusal
+is also tested at the router with an inert provider. The Toolkit does not
+register a native Assistant backend.
+
 Toolkit dry-run plans, direct-only test tools, progress tokens, and cancellation
 request IDs retain their existing behavior. `batch_execute` accepts toolkit
 operation names and their bare aliases, and refuses test tools or foreign-origin
@@ -93,9 +99,11 @@ Deletion checks that the file is unchanged at the end of preflight. The
 Editor then deletes by path, so avoid editing or replacing the asset while
 deletion is running.
 
-Read-only mode permits only reviewed reads. Unknown commands and unapproved
-policy-escape commands are refused. If a command is dispatched
-and its outcome cannot be verified, the response reports `executed: null`.
+Read-only mode permits reviewed reads and a local `dryRun` preview of the
+selection change. The preview names the command and makes no backend calls.
+Unknown commands and unapproved policy-escape commands are refused.
+If the server cannot verify an operation after dispatch, it reports
+`executed: null`.
 Check the same Editor before retrying. The tested execution profile is for
 Unity 6.3.
 

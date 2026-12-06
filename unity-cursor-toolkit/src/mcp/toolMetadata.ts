@@ -7,6 +7,8 @@
 
 import type { ToolAnnotations } from '../core/interfaces';
 
+export const MCP_READ_ONLY_ENV = 'UNITY_CURSOR_TOOLKIT_MCP_READ_ONLY';
+
 const MUTATING_TOOLS = {
 	run_tests: true,
 	manage_asset: true,
@@ -27,7 +29,7 @@ const MUTATING_TOOLS = {
 } as const;
 
 const READ_ONLY_TOOLS = {
-	// This milestone only discovers, plans and refuses; command dispatch is disabled.
+	// The Pipeline provider applies policy to each command before backend calls.
 	'pipeline.commands': true,
 	list_tests: true,
 	project_info: true,
@@ -198,6 +200,10 @@ function toToolTitle(toolName: string): string {
 }
 
 export function isMcpReadOnlyMode(): boolean {
-	const value = process.env.UNITY_CURSOR_TOOLKIT_MCP_READ_ONLY;
+	const value = process.env[MCP_READ_ONLY_ENV];
 	return value === '1' || value === 'true';
+}
+
+export function readOnlyRefusalMessage(tool: string, origin: string): string {
+	return `Tool '${tool}' (origin ${origin}) is blocked because ${MCP_READ_ONLY_ENV}=1.`;
 }

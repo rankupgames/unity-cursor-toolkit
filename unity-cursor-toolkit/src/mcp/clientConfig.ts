@@ -6,6 +6,7 @@
  */
 
 import * as path from 'path';
+import { MCP_READ_ONLY_ENV } from './toolMetadata';
 
 export const MCP_SERVER_NAME = 'unity-cursor-toolkit';
 
@@ -76,7 +77,7 @@ export function createCombinedMcpConfigText(options: McpClientConfigOptions): st
 
 function createServerEnv(options: McpClientConfigOptions): Record<string, string> {
 	const env: Record<string, string> = {
-		UNITY_CURSOR_TOOLKIT_MCP_READ_ONLY: options.readOnly ? '1' : '0'
+		[MCP_READ_ONLY_ENV]: options.readOnly ? '1' : '0'
 	};
 
 	if (options.projectPath) {

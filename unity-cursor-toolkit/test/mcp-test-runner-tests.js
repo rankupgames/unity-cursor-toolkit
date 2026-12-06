@@ -90,11 +90,35 @@ async function main() {
  });
  await test('unclassified origins fail closed in read-only mode even with dryRun', async () => {
   const runtime = createStandaloneMcpRuntime(true), calls = [];
-  runtime.router.register(provider(['eval'], calls), 'pipeline');
-  try { for (const name of ['eval','pipeline.eval']) {
+  runtime.router.register(provider(['new_tool'], calls), 'extension');
+  try { for (const name of ['new_tool','extension.new_tool']) {
    const result = await runtime.handleRequest({ id: name, method: 'tools/call', params: { name, arguments: { dryRun: true } } });
-   assert.equal(JSON.parse(result.content[0].text).error.code, 'policy_refused'); assert.equal(result._meta.origin, 'pipeline');
+   const error = JSON.parse(result.content[0].text).error;
+   assert.equal(error.code, 'policy_refused');
+   for (const detail of ['extension.new_tool', 'origin extension', 'UNITY_CURSOR_TOOLKIT_MCP_READ_ONLY=1']) assert.ok(error.message.includes(detail));
+   assert.equal(result._meta.origin, 'extension');
   } assert.equal(calls.length, 0); } finally { await runtime.dispose(); }
+ });
+ await test('Assistant Unity_RunCommand is refused at the router before provider or Editor calls', async () => {
+  const runtime = createStandaloneMcpRuntime(true);
+  const canonical = 'assistant.Unity_RunCommand', providerCalls = [], editorCalls = [];
+  runtime.connection.request = async (...args) => { editorCalls.push(args); assert.fail('Unexpected Editor traffic'); };
+  const call = async (name, dryRun) => runtime.handleRequest({ id: name, method: 'tools/call', params: { name, arguments: { dryRun } } });
+  const errorFor = result => { assert.equal(result.isError, true); return JSON.parse(result.content[0].text).error; };
+  const verifyMessage = error => {
+   for (const detail of [canonical, 'origin assistant', 'UNITY_CURSOR_TOOLKIT_MCP_READ_ONLY=1']) assert.ok(error.message.includes(detail));
+  };
+  try {
+   const unavailable = errorFor(await call(canonical, false));
+   assert.equal(unavailable.code, 'unknown_tool'); verifyMessage(unavailable);
+   runtime.router.register(provider(['Unity_RunCommand'], providerCalls), 'assistant');
+   for (const name of [canonical, 'Unity_RunCommand']) for (const dryRun of [false, true]) {
+    const refused = errorFor(await call(name, dryRun));
+    assert.equal(refused.code, 'policy_refused'); verifyMessage(refused);
+   }
+   assert.deepEqual(providerCalls, []);
+   assert.deepEqual(editorCalls, []);
+  } finally { await runtime.dispose(); }
  });
  await test('canonical batch operations normalize Unity names and refuse direct-only test aliases', async () => {
   const runtime = createStandaloneMcpRuntime(false), calls = [];

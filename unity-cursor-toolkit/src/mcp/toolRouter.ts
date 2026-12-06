@@ -5,7 +5,7 @@
  * Company: Rank Up Games LLC
  */
 import type { IToolProvider, ToolCallContext, ToolDefinition, ToolResult } from '../core/interfaces';
-import { isDryRun, isMutatingToolCall, isToolCallClassified } from './toolMetadata';
+import { isDryRun, isMutatingToolCall, isToolCallClassified, MCP_READ_ONLY_ENV, readOnlyRefusalMessage } from './toolMetadata';
 
 interface RegisteredTool {
 	readonly provider: IToolProvider;
@@ -55,16 +55,18 @@ export class ToolRouter {
 		const selected = exact ?? candidates.find(tool => tool.origin === 'toolkit') ?? (candidates.length === 1 ? candidates[0] : undefined);
 		if (selected == null) {
 			const ambiguous = candidates.length > 1;
+			const qualifiedOrigin = /^([a-z][a-z0-9_-]*)\.[A-Za-z0-9_-]+$/.exec(name)?.[1];
+			const unknownMessage = this.readOnly && qualifiedOrigin
+				? `Unknown tool '${name}' (origin ${qualifiedOrigin}). ${MCP_READ_ONLY_ENV}=1.` : 'Unknown tool: ' + name;
 			return this.failure(ambiguous ? 'ambiguous_tool' : 'unknown_tool',
-				ambiguous ? 'Ambiguous tool: ' + name : 'Unknown tool: ' + name,
+				ambiguous ? 'Ambiguous tool: ' + name : unknownMessage,
 				(ambiguous ? candidates.map(tool => tool.definition.name) : [...this.tools.keys()]).sort());
 		}
 		const canonicalName = selected.definition.name;
 		let result: ToolResult;
 		if (this.readOnly && (!isToolCallClassified(canonicalName, args)
 			|| (canonicalName !== 'toolkit.run_tests' && isMutatingToolCall(canonicalName, args) && !isDryRun(args)))) {
-			result = this.failure('policy_refused',
-				"Tool '" + canonicalName + "' (origin " + selected.origin + ") is blocked because UNITY_CURSOR_TOOLKIT_MCP_READ_ONLY=1. Use a classified dryRun plan or disable read-only mode.");
+			result = this.failure('policy_refused', readOnlyRefusalMessage(canonicalName, selected.origin));
 		} else {
 			result = await selected.provider.handleToolCall(selected.localName, args, context);
 		}
