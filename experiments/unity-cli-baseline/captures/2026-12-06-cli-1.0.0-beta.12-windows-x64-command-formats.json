@@ -1,0 +1,155 @@
+{
+  "capturedAt": "2026-12-06T08:11:10.268Z",
+  "cliVersion": "1.0.0-beta.12",
+  "platform": "windows-x64",
+  "binarySha256": "3010efdd511df0ca631ba3d51e720afd0cfb19d6446bbf6fd38db39d78cfef6d",
+  "records": [
+    {
+      "args": [
+        "editors",
+        "-i",
+        "--format",
+        "ndjson",
+        "--non-interactive",
+        "--no-banner",
+        "--no-log-proxy"
+      ],
+      "exitCode": 0,
+      "stdout": "{\"version\":\"7000.0.0a16\",\"alias\":\"7.0.0a16\",\"architecture\":\"x86_64\",\"location\":\"<editor>\\\\Unity.exe\",\"modules\":\"\",\"default\":false}\n{\"version\":\"6000.6.9f1\",\"alias\":\"6.6.9f1\",\"architecture\":\"x86_64\",\"location\":\"<editor>\\\\Unity.exe\",\"modules\":\"Android, Android SDK & NDK Tools, OpenJDK\",\"default\":false}\n{\"version\":\"6000.3.28f1\",\"alias\":\"6.3.28f1\",\"architecture\":\"x86_64\",\"location\":\"<editor>\\\\Unity.exe\",\"modules\":\"Android, Android SDK & NDK Tools, OpenJDK\",\"default\":false}\n{\"version\":\"6000.3.9f1\",\"alias\":\"6.3.9f1\",\"architecture\":\"x86_64\",\"location\":\"<editor>\\\\Unity.exe\",\"modules\":\"Android, Android SDK & NDK Tools, iOS, OpenJDK, Windows\",\"default\":false}\n{\"type\":\"result\",\"success\":true,\"command\":\"editors\",\"data\":{\"count\":4},\"errors\":[],\"warnings\":[]}\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "status",
+        "--project-path",
+        "<fixture>",
+        "--format",
+        "json",
+        "--non-interactive",
+        "--no-banner",
+        "--no-log-proxy"
+      ],
+      "exitCode": 6,
+      "stdout": "{\n  \"success\": false,\n  \"command\": \"status\",\n  \"data\": {\n    \"count\": 0,\n    \"instances\": []\n  },\n  \"errors\": [\n    {\n      \"code\": \"STATUS_NO_INSTANCES\",\n      \"message\": \"No Unity Editor instances found with the Pipeline package installed. Open Unity and install the Pipeline package, or run unity pipeline install.\"\n    }\n  ],\n  \"warnings\": []\n}\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "status",
+        "--project-path",
+        "<fixture>",
+        "--format",
+        "ndjson",
+        "--non-interactive",
+        "--no-banner",
+        "--no-log-proxy"
+      ],
+      "exitCode": 6,
+      "stdout": "{\"type\":\"result\",\"success\":false,\"command\":\"status\",\"data\":{\"count\":0,\"instances\":[]},\"errors\":[{\"code\":\"STATUS_NO_INSTANCES\",\"message\":\"No Unity Editor instances found with the Pipeline package installed. Open Unity and install the Pipeline package, or run unity pipeline install.\"}],\"warnings\":[]}\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "list",
+        "--project-path",
+        "<fixture>",
+        "--format",
+        "json",
+        "--non-interactive",
+        "--no-banner",
+        "--no-log-proxy"
+      ],
+      "exitCode": 6,
+      "stdout": "{\n  \"success\": false,\n  \"command\": \"unity list\",\n  \"data\": null,\n  \"errors\": [\n    {\n      \"code\": \"COMMAND_FAILED\",\n      \"message\": \"Not a Unity project: <fixture>\"\n    }\n  ],\n  \"warnings\": []\n}\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "list",
+        "--project-path",
+        "<fixture>",
+        "--format",
+        "ndjson",
+        "--non-interactive",
+        "--no-banner",
+        "--no-log-proxy"
+      ],
+      "exitCode": 6,
+      "stdout": "{\"type\":\"result\",\"success\":false,\"command\":\"unity list\",\"data\":null,\"errors\":[{\"code\":\"COMMAND_FAILED\",\"message\":\"Not a Unity project: <fixture>\"}],\"warnings\":[]}\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "command",
+        "--project-path",
+        "<fixture>",
+        "--format",
+        "json",
+        "--non-interactive",
+        "--no-banner",
+        "--no-log-proxy"
+      ],
+      "exitCode": 6,
+      "stdout": "{\n  \"success\": false,\n  \"command\": \"unity command\",\n  \"data\": null,\n  \"errors\": [\n    {\n      \"code\": \"COMMAND_FAILED\",\n      \"message\": \"Not a Unity project: <fixture>\"\n    }\n  ],\n  \"warnings\": []\n}\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "command",
+        "--project-path",
+        "<fixture>",
+        "--format",
+        "ndjson",
+        "--non-interactive",
+        "--no-banner",
+        "--no-log-proxy"
+      ],
+      "exitCode": 6,
+      "stdout": "{\"type\":\"result\",\"success\":false,\"command\":\"unity command\",\"data\":null,\"errors\":[{\"code\":\"COMMAND_FAILED\",\"message\":\"Not a Unity project: <fixture>\"}],\"warnings\":[]}\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "pipeline",
+        "list-versions",
+        "--format",
+        "json",
+        "--non-interactive",
+        "--no-banner",
+        "--no-log-proxy"
+      ],
+      "exitCode": 0,
+      "stdout": "{\n  \"success\": true,\n  \"command\": \"pipeline list-versions\",\n  \"data\": {\n    \"packageId\": \"com.unity.pipeline\",\n    \"latest\": \"1.0.1\",\n    \"versions\": [\n      \"1.0.1\",\n      \"1.0.0\",\n      \"1.0.0-pre.1\",\n      \"0.10.0-exp.1\",\n      \"0.9.1-exp.1\",\n      \"0.9.0-exp.1\",\n      \"0.8.0-exp.1\",\n      \"0.7.0-exp.1\",\n      \"0.6.0-exp.1\",\n      \"0.5.0-exp.1\",\n      \"0.4.0-exp.1\",\n      \"0.3.1-exp.1\",\n      \"0.3.0-exp.1\",\n      \"0.2.0-exp.2\"\n    ]\n  },\n  \"errors\": [],\n  \"warnings\": []\n}\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "pipeline",
+        "list-versions",
+        "--format",
+        "ndjson",
+        "--non-interactive",
+        "--no-banner",
+        "--no-log-proxy"
+      ],
+      "exitCode": 0,
+      "stdout": "{\"version\":\"1.0.1\",\"latest\":\"true\"}\n{\"version\":\"1.0.0\",\"latest\":\"false\"}\n{\"version\":\"1.0.0-pre.1\",\"latest\":\"false\"}\n{\"version\":\"0.10.0-exp.1\",\"latest\":\"false\"}\n{\"version\":\"0.9.1-exp.1\",\"latest\":\"false\"}\n{\"version\":\"0.9.0-exp.1\",\"latest\":\"false\"}\n{\"version\":\"0.8.0-exp.1\",\"latest\":\"false\"}\n{\"version\":\"0.7.0-exp.1\",\"latest\":\"false\"}\n{\"version\":\"0.6.0-exp.1\",\"latest\":\"false\"}\n{\"version\":\"0.5.0-exp.1\",\"latest\":\"false\"}\n{\"version\":\"0.4.0-exp.1\",\"latest\":\"false\"}\n{\"version\":\"0.3.1-exp.1\",\"latest\":\"false\"}\n{\"version\":\"0.3.0-exp.1\",\"latest\":\"false\"}\n{\"version\":\"0.2.0-exp.2\",\"latest\":\"false\"}\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "skill",
+        "show",
+        "--format",
+        "human",
+        "--non-interactive",
+        "--no-banner",
+        "--no-log-proxy"
+      ],
+      "exitCode": 0,
+      "stdout": "## Exit codes\n\n| Code | Meaning |\n|---|---|\n| 0 | Success |\n| 1 | General error |\n| 2 | Bad arguments |\n| 3 | Authentication failure |\n| 4 | Precondition not met (e.g. no license active, floating server not configured) |\n| 6 | Command-specific failure |\n| 7 | Network or transient service failure for cloud automation inventory (see its reference for exact mappings). |\n| 8 | `unity test` only — the tests ran and one or more **failed**. Every other way a test run fails (compile error, unavailable license, editor crash, `--timeout`) keeps `6`, so CI can retry an infrastructure failure and never retry a failing test. |\n| 9 | `unity install`, `unity install-modules` and `unity projects require` only: `--no-wait` or `--wait-timeout` ran out while the Hub or another CLI held the shared install lock (`INSTALL_LOCK_BUSY`). Retry later. Earlier items of the same run may already be installed; see `data.completedUids`. |\n| 130 | Interrupted — Ctrl+C / SIGINT (128 + 2) |\n| 143 | Terminated by SIGTERM (128 + 15) — e.g. `kill` or a CI/runner timeout. Emitted by long-running commands that install a signal handler to clean up first (currently `unity build`, which scrubs the temporary Android keystore). |\n\nThe `cloud` and `auth` commands map an authentication failure (expired/missing session, rejected sign-in) to `3`, and any other operational failure (network, server error) to `6` — so scripts can reliably tell \"sign in again\" apart from a genuine command failure.\n\n",
+      "stderr": "",
+      "scope": "Only the embedded Exit codes section was retained."
+    }
+  ]
+}
