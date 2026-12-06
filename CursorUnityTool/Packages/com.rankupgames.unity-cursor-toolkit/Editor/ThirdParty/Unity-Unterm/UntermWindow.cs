@@ -130,7 +130,6 @@ namespace Unterm.Editor
         private Color32 _bg = new Color32(24, 24, 24, 255);
         private Color32 _fg = new Color32(208, 208, 212, 255);
 
-        private static bool s_reloading;
         // A one-shot command for the next terminal created by CreateRunning; null
         // for a plain interactive shell. Consumed in LoadNative on fresh create.
         private static string s_pendingCommand;
@@ -267,14 +266,12 @@ namespace Unterm.Editor
 
         private void OnEnable()
         {
-            s_reloading = false;
             string restoredTitle = string.IsNullOrEmpty(titleContent?.text) ? "Terminal" : titleContent.text;
             titleContent = UntermWindowTitle.Create(restoredTitle, UntermWindowTitle.TerminalIcon, titleContent);
             wantsMouseMove = false;
             _sentW = _sentH = 0;
             _sentPpp = 0f;
             ResetGpuRetry();
-            AssemblyReloadEvents.beforeAssemblyReload += OnBeforeReload;
             EditorApplication.update += OnEditorUpdate;
             LoadNative();
             // Sweep orphan restore files once per session, deferred a tick so every
@@ -289,7 +286,6 @@ namespace Unterm.Editor
 
         private void OnDisable()
         {
-            AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeReload;
             EditorApplication.update -= OnEditorUpdate;
             // Persist the buffer on any real teardown (NOT a domain reload, where the
             // native terminal survives for re-adoption). This runs per window here
@@ -298,11 +294,9 @@ namespace Unterm.Editor
             // windows already gone — which is why some live sessions weren't restored.
             // (Cost: a deliberate close also saves; its orphan file is pruned on the
             // next launch — see PruneOrphanRestoreFiles.)
-            if (!s_reloading) SaveBuffer();
-            Teardown(keepTerminal: s_reloading);
+            if (!UntermWindowLifecycle.IsReloading) SaveBuffer();
+            Teardown(keepTerminal: UntermWindowLifecycle.IsReloading);
         }
-
-        private static void OnBeforeReload() => s_reloading = true;
 
         // Persist the terminal's buffer (and whether it was live) to a file so the
         // session can be restored after a full editor restart. Written on real

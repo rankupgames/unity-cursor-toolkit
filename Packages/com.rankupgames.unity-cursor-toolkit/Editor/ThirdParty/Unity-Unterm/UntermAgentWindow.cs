@@ -80,7 +80,6 @@ namespace Unterm.Editor
         // The AgentView lives in the native plugin (survives domain reloads),
         // referenced by a stable id we serialize and re-adopt.
         [SerializeField] private long _viewId;
-        private static bool s_reloading;
         private ulong Vid => (ulong)_viewId;
         // The conversation's Claude session id once established (empty until then).
         // Serialized so a domain reload re-adopts and re-registers it as open.
@@ -190,8 +189,6 @@ namespace Unterm.Editor
         private void OnEnable()
         {
             wantsMouseMove = true; // hover on transcript time separators
-            s_reloading = false;
-            AssemblyReloadEvents.beforeAssemblyReload += OnBeforeReload;
             EditorApplication.update += OnEditorUpdate;
             LoadNative();
         }
@@ -263,15 +260,12 @@ namespace Unterm.Editor
         private void OnDisable()
         {
             CloseSlash();
-            AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeReload;
             EditorApplication.update -= OnEditorUpdate;
             // On a domain reload keep the native view (and the loaded image) alive
             // so the conversation survives the recompile; only tear it all down
             // when the window is actually closing.
-            Teardown(keepView: s_reloading);
+            Teardown(keepView: UntermWindowLifecycle.IsReloading);
         }
-
-        private static void OnBeforeReload() => s_reloading = true;
 
         // Poll the view off the editor tick; the native side owns transcript /
         // status / animation, so we just react to its dirty/animating flags and

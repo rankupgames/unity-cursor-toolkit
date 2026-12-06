@@ -1951,7 +1951,7 @@ DEALINGS IN THE SOFTWARE.
 
 ## MIT License
 
-- libz-sys 1.1.29 — https://github.com/rust-lang/libz-sys
+- libz-sys 1.1.33 — https://github.com/rust-lang/libz-sys
 
 ```
 Copyright (c) 2014 Alex Crichton
@@ -4246,7 +4246,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ## MIT License
 
-- lru 0.16.4 — https://github.com/jeromefroe/lru-rs.git
+- lru 0.18.5 — https://github.com/jeromefroe/lru-rs.git
 
 ```
 MIT License
@@ -4984,7 +4984,7 @@ DEALINGS IN THE SOFTWARE.
 - linux-raw-sys 0.12.1 — https://github.com/sunfishcode/linux-raw-sys
 - linux-raw-sys 0.4.15 — https://github.com/sunfishcode/linux-raw-sys
 - once_cell 1.21.4 — https://github.com/matklad/once_cell
-- pin-project-lite 0.2.17 — https://github.com/taiki-e/pin-project-lite
+- pin-project-lite 0.2.19 — https://github.com/taiki-e/pin-project-lite
 - piper 0.2.5 — https://github.com/smol-rs/piper
 - polling 3.11.0 — https://github.com/smol-rs/polling
 - proc-macro2 1.0.106 — https://github.com/dtolnay/proc-macro2
@@ -4992,7 +4992,7 @@ DEALINGS IN THE SOFTWARE.
 - rustc-hash 1.1.0 — https://github.com/rust-lang-nursery/rustc-hash
 - rustix-openpty 0.2.0 — https://github.com/sunfishcode/rustix-openpty
 - rustix 0.38.44 — https://github.com/bytecodealliance/rustix
-- rustix 1.1.4 — https://github.com/bytecodealliance/rustix
+- rustix 1.1.6 — https://github.com/bytecodealliance/rustix
 - serde 1.0.228 — https://github.com/serde-rs/serde
 - serde_core 1.0.228 — https://github.com/serde-rs/serde
 - serde_derive 1.0.228 — https://github.com/serde-rs/serde
@@ -5067,8 +5067,8 @@ DEALINGS IN THE SOFTWARE.
 
 ## MIT License
 
-- allocator-api2 0.2.21 — https://github.com/zakarumych/allocator-api2
 - glyphon 0.11.0 — https://github.com/grovesNL/glyphon
+- allocator-api2 0.2.21 — https://github.com/zakarumych/allocator-api2
 
 ```
 Permission is hereby granted, free of charge, to any

@@ -5852,7 +5852,8 @@ async function testMigrationScanner() {
 				['Core/AssemblyEnumerator.cs', 16, 'appdomain-assemblies'],
 				['HotReload/ILPatcher.cs', 399, 'assembly-load'],
 				['MCP/EditorWindowViewportCapture.cs', 42, 'assembly-reload-events'],
-				['ThirdParty/Unity-Unterm/UntermExecuteCodeTools.cs', 75, 'assembly-load']
+				['ThirdParty/Unity-Unterm/UntermExecuteCodeTools.cs', 81, 'assembly-load'],
+				['ThirdParty/Unity-Unterm/UntermRuntimeCapabilities.cs', 20, 'appdomain-assemblies']
 			];
 			for (const [file, line, ruleId] of sites) {
 				assert.ok(result.findings.some(finding => finding.file === base + file && finding.line === line && finding.ruleId === ruleId), `${file}:${line} ${ruleId}`);
