@@ -6,7 +6,7 @@ export const UNITY_CLI_EXPECTED_VERSION = '1.0.0-beta.12';
 
 export type UnityCliErrorCode = 'cli_not_found' | 'unsupported_binary' | 'version_mismatch'
 	| 'invalid_arguments' | 'tests_failed' | 'timed_out' | 'cancelled' | 'missing_editor' | 'project_locked'
-	| 'operation_failed' | 'unknown_exit' | 'invalid_output' | 'policy_refused' | 'spawn_failed' | 'cleanup_failed';
+	| 'compile_failed' | 'operation_failed' | 'unknown_exit' | 'invalid_output' | 'policy_refused' | 'spawn_failed' | 'cleanup_failed';
 
 export interface UnityCliError {
 	code: UnityCliErrorCode;
@@ -135,6 +135,12 @@ function parseOutput(output: UnityCliOutput, command: string, truncated: boolean
 		} else if (native.code === 'COMMAND_FAILED' && /^The project at ".+" is already open in a running Editor \(PID \d+\)\. /.test(native.message)) {
 			result.error.code = 'project_locked';
 			result.error.recovery = 'Close the project normally in the running Editor, then retry.';
+		} else if (command === 'run' && output.exitCode === 6 && native.code === 'COMMAND_FAILED'
+			&& native.message === 'Unity process exited with code 1.'
+			&& /^Aborting batchmode due to failure:\r?\nScripts have compiler errors\.\r?$/m.test(output.stderr)) {
+			result.error.code = 'compile_failed';
+			result.error.message = 'Unity scripts failed to compile.';
+			result.error.recovery = 'Fix the C# compiler errors in the Editor log, then retry.';
 		}
 	}
 	return result;
