@@ -1,0 +1,159 @@
+{
+  "dateUtc": "2026-12-06",
+  "platform": "windows-x64",
+  "cliVersion": "1.0.0-beta.12",
+  "suites": {
+    "runtime": {
+      "executed": 13,
+      "skipped": 0,
+      "passedCases": 568
+    },
+    "viewport": {
+      "executed": 2,
+      "skipped": 0,
+      "passedCases": 18
+    },
+    "native": {
+      "executed": 4,
+      "skipped": 0
+    },
+    "testRunnerRuntimeCases": {
+      "cliAdapter": 48,
+      "testProvider": 45,
+      "standaloneMcp": 18
+    }
+  },
+  "failureMatrix": [
+    {
+      "condition": "Missing CLI",
+      "code": "cli_not_found",
+      "testExecutionStarted": false
+    },
+    {
+      "condition": "Missing or stale exact Editor",
+      "code": "missing_editor",
+      "testExecutionStarted": false
+    },
+    {
+      "condition": "Missing module",
+      "code": "missing_module",
+      "testExecutionStarted": false
+    },
+    {
+      "condition": "Locked project",
+      "code": "project_locked",
+      "testExecutionStarted": false
+    },
+    {
+      "condition": "Empty bridge selection",
+      "code": "test_selection_empty",
+      "testExecutionStarted": false
+    },
+    {
+      "condition": "Empty CLI report",
+      "code": "no_tests"
+    },
+    {
+      "condition": "Malformed NUnit report",
+      "code": "invalid_results",
+      "partialResults": false
+    },
+    {
+      "condition": "Assertion failure",
+      "bridgeCode": "test_runner_failed",
+      "cliCode": "tests_failed"
+    },
+    {
+      "condition": "Owned run timeout",
+      "bridgeCode": "test_job_timed_out",
+      "cliCode": "timed_out"
+    },
+    {
+      "condition": "Caller cancellation",
+      "code": "cancelled",
+      "remainingOwnedProcesses": 0
+    },
+    {
+      "condition": "Read-only Play Mode",
+      "code": "policy_refused",
+      "testExecutionStarted": false
+    }
+  ],
+  "native": {
+    "legacyEditor": "2021.3.45f2",
+    "unity6Editor": "6000.3.9f1",
+    "bridgeCases": {
+      "legacy": 19,
+      "unity6": 19
+    },
+    "cliCases": 5,
+    "comparedCases": [
+      {
+        "name": "literal-metacharacter-name",
+        "mode": "EditMode",
+        "selection": [
+          "BridgeProof.Scope.Arithmetic.Literal[1].*"
+        ],
+        "leafStatus": "passed",
+        "bridgeStatus": "completed",
+        "cliStatus": "completed"
+      },
+      {
+        "name": "failure-stack",
+        "mode": "EditMode",
+        "selection": [
+          "BridgeProof.Scope.Arithmetic.Failing"
+        ],
+        "leafStatus": "failed",
+        "bridgeStatus": "failed",
+        "cliStatus": "failed",
+        "bridgeCode": "test_runner_failed",
+        "cliCode": "tests_failed"
+      },
+      {
+        "name": "skipped-mapping",
+        "mode": "EditMode",
+        "selection": [
+          "BridgeProof.Scope.Arithmetic.Skipped"
+        ],
+        "leafStatus": "skipped",
+        "bridgeStatus": "completed",
+        "cliStatus": "completed"
+      },
+      {
+        "name": "inconclusive-mapping",
+        "mode": "EditMode",
+        "selection": [
+          "BridgeProof.Scope.Arithmetic.Inconclusive"
+        ],
+        "leafStatus": "inconclusive",
+        "bridgeStatus": "completed",
+        "cliStatus": "failed",
+        "cliCode": "tests_failed"
+      },
+      {
+        "name": "play-reload-and-heartbeat",
+        "mode": "PlayMode",
+        "selection": [
+          "BridgeProof.Play.Waiting.Heartbeats"
+        ],
+        "leafStatus": "passed",
+        "bridgeStatus": "completed",
+        "cliStatus": "completed"
+      }
+    ],
+    "remainingOwnedEditors": 0
+  },
+  "cliCancellation": {
+    "editorVersion": "6000.3.9f1",
+    "mode": "PlayMode",
+    "cliChildObserved": true,
+    "editorChildObserved": true,
+    "status": "cancelled",
+    "code": "cancelled",
+    "remainingOwnedProcesses": 0
+  },
+  "untestedEditors": [
+    "2019.4.40f1"
+  ]
+}
