@@ -12,6 +12,8 @@ type ProofStatus = 'running' | 'pass' | 'fail';
 
 const PROOF_PANEL_REOPEN_INTERVAL_MS = 5_000;
 const FIRST_EDITOR_FRAME_TIMEOUT_MS = 12_000;
+const MAX_VIEWPORT_FPS = 60;
+const MAX_VIEWPORT_QUALITY = 100;
 type ViewportErrorCode = 'editor-startup-failed' | 'stream-start-failed' | 'first-frame-timeout' | 'stream-cleanup-unconfirmed';
 
 interface ViewportInputProofStep {
@@ -1094,10 +1096,10 @@ class UnityViewportPanel {
 				this.state.options = { ...options, aspect: typeof value === 'string' ? value : options.aspect };
 				break;
 			case 'fps':
-				this.state.options = { ...options, fps: Math.max(1, Math.min(60, toNumber(value, options.fps))) };
+				this.state.options = { ...options, fps: Math.max(1, Math.min(MAX_VIEWPORT_FPS, toNumber(value, options.fps))) };
 				break;
 			case 'quality':
-				this.state.options = { ...options, quality: Math.max(1, Math.min(100, toNumber(value, options.quality))) };
+				this.state.options = { ...options, quality: Math.max(1, Math.min(MAX_VIEWPORT_QUALITY, toNumber(value, options.quality))) };
 				break;
 			case 'gizmos':
 				this.state.options = { ...options, gizmos: value === true };
@@ -1180,7 +1182,7 @@ class UnityViewportPanel {
 		button:hover { background: var(--vscode-button-secondaryHoverBackground); }
 		button.primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
 		button.active { outline: 1px solid var(--vscode-focusBorder); background: var(--vscode-list-activeSelectionBackground); }
-		select, input[type="number"] {
+		select {
 			height: 26px;
 			border: 1px solid var(--vscode-dropdown-border, transparent);
 			background: var(--vscode-dropdown-background);
@@ -1276,11 +1278,11 @@ class UnityViewportPanel {
 			</span>
 			<span class="control-group">
 				<label for="fps">FPS</label>
-				<input id="fps" type="number" min="1" max="60" step="1">
+				<select id="fps">${renderNumericOptions(MAX_VIEWPORT_FPS, this.state.options.fps)}</select>
 			</span>
 			<span class="control-group">
 				<label for="quality">Quality</label>
-				<input id="quality" type="number" min="1" max="100" step="1">
+				<select id="quality">${renderNumericOptions(MAX_VIEWPORT_QUALITY, this.state.options.quality)}</select>
 			</span>
 		</header>
 		<main class="viewport">
@@ -1452,6 +1454,13 @@ class ViewportStatusBarContributor implements IStatusBarContributor {
 			{ label: '$(list-tree) Focus Hierarchy', command: 'unity-cursor-toolkit.hierarchy.focus' }
 		];
 	}
+}
+
+function renderNumericOptions(maximum: number, selected: number): string {
+	return Array.from({ length: maximum }, (_, index) => {
+		const value = index + 1;
+		return `<option value="${value}"${value === selected ? ' selected' : ''}>${value}</option>`;
+	}).join('');
 }
 
 function createInitialPanelState(mode: ViewMode, host: ViewHost, connectionState: ConnectionState): ViewportPanelState {
