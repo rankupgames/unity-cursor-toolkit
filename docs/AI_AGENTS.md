@@ -24,11 +24,11 @@ shipped Unity 7 support. Read the [capability matrix](CAPABILITY_MATRIX.md),
 
 The current source includes the toolkit bridge, explicit batchmode execution,
 a Unity CLI diagnostic adapter and selected test backend, and a CoreCLR
-migration assistant. Unity owns CLI build/test execution. Pipeline eligibility
-and disposable composition proofs exist; production Pipeline execution is
-blocked by unverified handler provenance. `pipeline.commands` provides audited
-discovery and local plans only; see [setup and limits](MCP_CLIENTS.md#pipeline-discovery-and-local-plans). Source-stack status does not imply availability in an older published
-extension.
+migration assistant. Unity owns CLI build/test execution. `pipeline.commands`
+provides audited discovery, local plans, and reviewed first-party execution
+on Unity 6 with the exact Pipeline and CLI pins. See the [Pipeline client
+guide](MCP_CLIENTS.md#pipeline-commands) for supported commands and confirmation.
+Check the published extension version before relying on these source capabilities.
 
 | Runtime | Debugger status |
 | --- | --- |

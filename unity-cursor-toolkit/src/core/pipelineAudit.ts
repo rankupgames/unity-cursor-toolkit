@@ -32,7 +32,7 @@ const CAP_BYTES = 5 * 1024 * 1024;
 const TERMINAL_RESERVE_BYTES = 1024;
 const CLASSIFICATIONS = ['read_only', 'mutating', 'destructive', 'escape', 'unknown'];
 const CODES = new Set(['started', 'ok', 'backend_error', 'unknown', 'invalid_arguments', 'project_metadata_invalid',
-	'pipeline_pin_mismatch', 'target_unverified', 'invalid_catalog', 'provenance_unverified', 'policy_refused',
+	'pipeline_pin_mismatch', 'target_unverified', 'invalid_catalog', 'provenance_unverified', 'policy_refused', 'confirmation_required',
 	'unknown_command', 'unknown_tool', 'cli_not_found', 'unsupported_binary', 'version_mismatch', 'tests_failed',
 	'timed_out', 'cancelled', 'missing_editor', 'project_locked', 'authentication_failed', 'operation_failed', 'unknown_exit', 'invalid_output', 'spawn_failed', 'cleanup_failed']);
 const NATIVE_CODES = new Set(['unknown', 'INVALID_COMMAND_ARGS', 'TESTS_FAILED', 'TEST_TIMED_OUT', 'COMMAND_FAILED', 'STATUS_NO_INSTANCES', 'STATUS_PIPELINE_LOAD_PENDING']);
@@ -62,7 +62,7 @@ function encode(record: RecordEntry): Buffer { return Buffer.from(JSON.stringify
 export class PipelineAudit {
 	private readonly commands: Set<string>;
 	constructor(private readonly auditPath: string | undefined, reviewedCommands: readonly string[] = []) {
-		this.commands = new Set(reviewedCommands.filter(command => /^[a-z][a-z0-9_]{0,63}$/.test(command)));
+		this.commands = new Set(reviewedCommands.filter(command => command.length <= 128 && /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/.test(command)));
 	}
 
 	private record(entry: PipelineAuditEntry, invocationId: string, outcome: string, completion?: PipelineAuditCompletion<unknown>): RecordEntry {

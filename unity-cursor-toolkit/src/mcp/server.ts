@@ -180,7 +180,7 @@ export function createStandaloneMcpRuntime(readOnly = isMcpReadOnlyMode(), notif
 	router.register(new StandaloneConsoleMcpTools(consoleStore));
 	router.register(new StandaloneProjectMcpTools());
 	router.register(new UnityTestMcpTools(connection, undefined, undefined, readOnly), 'toolkit');
-	router.register(new PipelineMcpTools(), 'pipeline');
+	router.register(new PipelineMcpTools(undefined, undefined, readOnly), 'pipeline');
 
 	return {
 		router,
