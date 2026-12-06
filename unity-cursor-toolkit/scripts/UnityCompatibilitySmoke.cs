@@ -14,6 +14,7 @@ public static class UnityCompatibilitySmoke
 	private static string proof;
 	private static string[] ownedPreferenceKeys;
 	private static bool configured, quitting;
+	private static bool auditCoreClr;
 	private static DateTime started;
 	private static readonly BindingFlags Flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
 
@@ -24,6 +25,15 @@ public static class UnityCompatibilitySmoke
 		if (string.IsNullOrEmpty(proof) || !File.Exists(Path.Combine(proof, "owner.pid")) ||
 			File.ReadAllText(Path.Combine(proof, "owner.pid")) != pid.ToString())
 			throw new InvalidOperationException("Compatibility fixture owner mismatch.");
+		auditCoreClr = Environment.GetEnvironmentVariable("UCT_COMPATIBILITY_CORECLR") == "1";
+		if (auditCoreClr)
+		{
+			var scene = UnityEditor.SceneManagement.EditorSceneManager.NewScene(
+				UnityEditor.SceneManagement.NewSceneSetup.DefaultGameObjects,
+				UnityEditor.SceneManagement.NewSceneMode.Single);
+			if (!UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene, "Assets/CoreClrSmoke.unity"))
+				throw new InvalidOperationException("Could not save the disposable camera scene.");
+		}
 		started = DateTime.UtcNow;
 		EditorApplication.quitting += OnQuitting;
 		EditorApplication.update += Pump;
@@ -33,8 +43,8 @@ public static class UnityCompatibilitySmoke
 	{
 		try
 		{
-			string stop = Path.Combine(proof, "stop.request");
-			if (File.Exists(stop)) { Quit(File.ReadAllText(stop) == "0" ? 0 : 1); return; }
+			if (Directory.Exists(Path.Combine(proof, "stop.failed"))) { Quit(1); return; }
+			if (Directory.Exists(Path.Combine(proof, "stop.ok"))) { Quit(0); return; }
 			if ((DateTime.UtcNow - started).TotalSeconds > 90) { Fail("fixture_timeout"); return; }
 			if (!configured)
 			{
@@ -64,6 +74,7 @@ public static class UnityCompatibilitySmoke
 				File.WriteAllText(Path.Combine(proof, "ready.pending"), JsonUtility.ToJson(new Ready {
 					pid = Process.GetCurrentProcess().Id, editorVersion = Application.unityVersion,
 					platform = Application.platform.ToString(), projectPath = Path.GetDirectoryName(Application.dataPath),
+					screenshotCachePath = auditCoreClr ? Application.temporaryCachePath : null,
 					assembly = bridge.Assembly.GetName().Name, assemblyMvid = bridge.Assembly.ManifestModule.ModuleVersionId.ToString(),
 					handlerCount = handlers.Count, port = port, automaticListenerObserved = automaticListenerObserved,
 					isCoreCLR = coreCLR, hasDomainReload = mono
@@ -105,11 +116,21 @@ public static class UnityCompatibilitySmoke
 	}
 
 	private static void OnQuitting() { File.WriteAllText(Path.Combine(proof, "quitting"), Process.GetCurrentProcess().Id.ToString()); }
+
+	[MenuItem("Tools/Toolkit Compatibility/Log CoreCLR Marker")]
+	private static void LogCoreClrMarker()
+	{
+		if (!auditCoreClr || !configured || quitting) return;
+		string marker = File.ReadAllText(Path.Combine(proof, "menu.marker"));
+		if (marker.StartsWith("UCT_COMPATIBILITY_", StringComparison.Ordinal) && marker.Length <= 100)
+			UnityEngine.Debug.Log(marker);
+	}
+
 	[Serializable]
 	private sealed class Ready
 	{
 		public int pid, port, handlerCount;
-		public string editorVersion, platform, projectPath, assembly, assemblyMvid;
+		public string editorVersion, platform, projectPath, assembly, assemblyMvid, screenshotCachePath;
 		public bool automaticListenerObserved, isCoreCLR, hasDomainReload;
 	}
 }

@@ -1,4 +1,6 @@
-/** Licensed local compatibility smoke. Only creates and controls its own TEMP project. */
+/** Licensed local compatibility smoke. Only creates and controls its own TEMP project.
+ * Use --coreclr-audit <UnityVersion_revision> instead of --candidate for an exact Windows Unity 7 build.
+ */
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -40,9 +42,9 @@ function start(executable, args, options) {
 async function waitUntil(check, ms, processInfo) {
 	const end = Date.now() + ms;
 	while (Date.now() < end) {
-		const value = check();
+		const value = await check();
 		if (value) return value;
-		if (processInfo && processInfo.child.exitCode !== null) throw new Error('editor_exited_before_ready');
+		if (processInfo && (processInfo.child.exitCode !== null || processInfo.child.signalCode !== null)) throw new Error('editor_exited_before_ready');
 		await sleep(100);
 	}
 	throw new Error('proof_timeout');
@@ -50,12 +52,12 @@ async function waitUntil(check, ms, processInfo) {
 function metadataVersion(executable) {
 	if (process.platform === 'win32') {
 		const r = spawnSync('powershell.exe', ['-NoProfile', '-Command', '(Get-Item -LiteralPath $env:UCT_COMPAT_EDITOR).VersionInfo.ProductVersion'], { env: { ...process.env, UCT_COMPAT_EDITOR: executable }, encoding: 'utf8', windowsHide: true, timeout: 10000 });
-		if (r.status === 0) return r.stdout.trim().split('_')[0];
+		if (r.status === 0) return r.stdout.trim();
 	} else if (process.platform === 'darwin') {
 		const plist = path.resolve(path.dirname(executable), '../Info.plist');
 		if (fs.existsSync(plist)) {
 			const r = spawnSync('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleVersion', plist], { encoding: 'utf8', timeout: 10000 });
-			if (r.status === 0) return r.stdout.trim().split('_')[0];
+			if (r.status === 0) return r.stdout.trim();
 		}
 	}
 	throw new Error('editor_metadata_unavailable');
@@ -102,9 +104,9 @@ function ping(port) {
 		});
 	});
 }
-function stdioClient(port, fixture) {
+function stdioClient(port, fixture, auditCoreClr) {
 	const p = start(process.execPath, [path.join(root, 'unity-cursor-toolkit/out/mcp/server.js')], {
-		env: { ...process.env, UNITY_CURSOR_TOOLKIT_MCP_PORTS: String(port), UNITY_CURSOR_TOOLKIT_PROJECT_PATH: fixture, UNITY_CURSOR_TOOLKIT_MCP_READ_ONLY: '1' },
+		env: { ...process.env, UNITY_CURSOR_TOOLKIT_MCP_PORTS: String(port), UNITY_CURSOR_TOOLKIT_PROJECT_PATH: fixture, UNITY_CURSOR_TOOLKIT_MCP_READ_ONLY: auditCoreClr ? '0' : '1' },
 		stdio: ['pipe', 'pipe', 'pipe']
 	});
 	let next = 1, buffer = '', size = 0, stderrBytes = 0, closed = false;
@@ -139,6 +141,92 @@ function stdioClient(port, fixture) {
 		}
 	};
 }
+
+function diagnosticText(message, fixture) {
+	const { redactUnityTestText } = require('../out/core/unityTestPrivacy');
+	return redactUnityTestText(message, fixture).slice(0, 1000);
+}
+
+async function runCoreClrAudit(mcp, connection, editor, ready, fixture, proof, candidate, checks) {
+	const callTool = async (tool, args = {}) => {
+		const result = await mcp.call('tools/call', { name: 'toolkit.' + tool, arguments: args });
+		const content = result.content?.[0]?.text;
+		if (result.isError || typeof content !== 'string') throw new Error(content || tool + ' returned no result');
+		return JSON.parse(content);
+	};
+	const mutate = async (tool, args) => {
+		const preview = await callTool(tool, { ...args, dryRun: true });
+		if (preview.dryRun !== true || preview.toolName !== tool ||
+			!Object.keys(args).every(key => preview.args?.[key] === args[key])) throw new Error(tool + ' dry run did not match the request');
+		const result = await callTool(tool, args);
+		if (result.success !== true) throw new Error(tool + ' did not confirm success');
+	};
+	const observePlayMode = async isPlaying => {
+		await waitUntil(async () => {
+			const info = await callTool('project_info');
+			assertProjectInfo(info, ready, fixture, candidate);
+			return info.isPlaying === isPlaying;
+		}, 15000, editor);
+	};
+	const verifyScreenshot = async () => {
+		const requestedAt = Date.now();
+		const result = await callTool('screenshot');
+		if (result.success !== true || typeof result.path !== 'string' ||
+			!path.isAbsolute(result.path) || !/^mcp_screenshot_\d+\.png$/.test(path.basename(result.path))) throw new Error('screenshot returned an invalid PNG path');
+		if (typeof ready.screenshotCachePath !== 'string' || !path.isAbsolute(ready.screenshotCachePath)) throw new Error('fixture did not report its screenshot cache');
+		const cache = fs.realpathSync(ready.screenshotCachePath);
+		const capture = fs.realpathSync(result.path);
+		if (path.relative(cache, path.dirname(capture)) !== '' || path.basename(capture) !== path.basename(result.path)) throw new Error('screenshot path escaped the owned Editor cache');
+		const file = fs.openSync(capture, 'r');
+		try {
+			const stat = fs.fstatSync(file);
+			const png = Buffer.alloc(33);
+			if (!stat.isFile() || stat.mtimeMs < requestedAt - 1000 || fs.readSync(file, png) !== png.length ||
+				png.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a' ||
+				png.toString('ascii', 12, 16) !== 'IHDR' || !png.readUInt32BE(16) || !png.readUInt32BE(20)) throw new Error('screenshot was not a fresh PNG');
+			return { bytes: stat.size, width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
+		} finally {
+			fs.closeSync(file);
+		}
+	};
+	const operations = {
+		consoleRoundTrip: async () => {
+			const marker = 'UCT_COMPATIBILITY_' + crypto.randomUUID();
+			let seen = false;
+			const unsubscribe = connection.onMessage(message => {
+				if (message.command === 'consoleEntry' && message.payload.message === marker) seen = true;
+			});
+			try {
+				publish(path.join(proof, 'menu.marker'), marker);
+				await mutate('execute_menu_item', { menuPath: 'Tools/Toolkit Compatibility/Log CoreCLR Marker' });
+				await waitUntil(() => seen, 10000, editor);
+			} finally {
+				unsubscribe();
+			}
+		},
+		playModeEnter: async () => {
+			await observePlayMode(false);
+			await mutate('play_mode', { action: 'enter' });
+			await observePlayMode(true);
+		},
+		screenshot: verifyScreenshot,
+		playModeExit: async () => {
+			await observePlayMode(true);
+			await mutate('play_mode', { action: 'exit' });
+			await observePlayMode(false);
+		}
+	};
+	for (const check of checks) {
+		try {
+			const detail = await operations[check.name]();
+			check.status = 'pass';
+			if (detail) check.detail = detail;
+		} catch (error) {
+			check.status = 'fail';
+			check.error = diagnosticText(error.message, fixture);
+		}
+	}
+}
 async function verifyCleanup() {
 	const sourceFile = arg('--verify-cleanup');
 	const sourceText = fs.readFileSync(sourceFile, 'utf8'), source = JSON.parse(sourceText);
@@ -169,20 +257,32 @@ async function main() {
 	if (process.argv.includes('--verify-cleanup')) return verifyCleanup();
 	const matrix = JSON.parse(fs.readFileSync(path.join(root, 'unity-cursor-toolkit/capability-matrix.json'), 'utf8'));
 	if (process.argv.includes('--list')) { console.log(JSON.stringify({ candidates: matrix.ci.include, unconfiguredBands: matrix.bands.filter(b => !matrix.ci.include.some(c => c.band === b)), unrunState: 'untested' }, null, 2)); return; }
-	const candidate = matrix.ci.include.find(c => c.id === arg('--candidate'));
+	const auditCoreClr = process.argv.includes('--coreclr-audit');
+	const editorBuild = arg('--coreclr-audit');
+	const auditBuild = auditCoreClr && /^(7000\.\d+\.\d+[ab]\d+)_([0-9a-f]{12})$/.exec(editorBuild);
+	const candidate = auditCoreClr
+		? auditBuild && { id: 'coreclr-package-smoke', band: 'Unity 7', editorVersion: auditBuild[1], platform: 'Windows' }
+		: matrix.ci.include.find(c => c.id === arg('--candidate'));
 	const platform = process.platform === 'win32' ? 'Windows' : process.platform === 'darwin' ? 'macOS' : 'Linux';
+	const audit = auditCoreClr ? {
+		editorBuild: auditBuild?.[0], channel: auditBuild ? (auditBuild[1].includes('a') ? 'alpha' : 'beta') : null,
+		readinessClaim: false, checks: ['consoleRoundTrip', 'playModeEnter', 'screenshot', 'playModeExit'].map(name => ({ name, status: 'untested' }))
+	} : undefined;
+	const resultsDir = path.join(root, 'experiments', auditCoreClr ? 'coreclr-package-audit/results' : 'unity-compatibility/results');
 	const preflight = { observedAt: new Date().toISOString(), candidateId: arg('--candidate') || '', band: candidate?.band || '', editorVersion: candidate?.editorVersion || '',
 		requestedEditorVersion: candidate?.editorVersion || '', observedEditorVersion: '', platform, architecture: process.arch, passed: false, outcome: 'untested',
-		checks: ['activation', 'handshake', 'console', 'mcp'].map(name => ({ name, status: 'untested' })), launched: false };
+		checks: ['activation', 'handshake', 'console', 'mcp'].map(name => ({ name, status: 'untested' })), launched: false, coreClrAudit: audit };
 	let unity, newtonsoft, builtin;
 	try {
+		if (auditCoreClr && (!auditBuild || process.argv.includes('--candidate'))) throw new Error('exact_coreclr_build_required');
 		if (!candidate) throw new Error('configured_candidate_required');
 		if (candidate.platform !== platform) throw new Error('candidate_platform_mismatch');
 		if (process.platform !== 'win32') throw new Error('owned_process_enumeration_unavailable');
 		unity = arg('--unity') || process.env.UNITY_CURSOR_TOOLKIT_UNITY_PATH;
 		if (!unity || !fs.existsSync(unity)) throw new Error('installed_editor_required');
-		preflight.observedEditorVersion = metadataVersion(unity);
-		if (preflight.observedEditorVersion !== candidate.editorVersion) throw new Error('editor_version_mismatch');
+		const observedBuild = metadataVersion(unity);
+		preflight.observedEditorVersion = observedBuild.split('_')[0];
+		if (preflight.observedEditorVersion !== candidate.editorVersion || (auditCoreClr && observedBuild !== editorBuild)) throw new Error('editor_version_mismatch');
 		const cache = arg('--package-cache') || path.join(root, 'CursorUnityTool/Library/PackageCache');
 		newtonsoft = fs.existsSync(cache) && fs.readdirSync(cache).map(name => path.join(cache, name)).find(location => {
 			try { const p = JSON.parse(fs.readFileSync(path.join(location, 'package.json'), 'utf8')); return p.name === 'com.unity.nuget.newtonsoft-json' && p.version === '3.2.2'; } catch { return false; }
@@ -192,16 +292,18 @@ async function main() {
 		if (!fs.existsSync(path.join(builtin, 'com.unity.modules.jsonserialize/package.json'))) throw new Error('editor_builtin_modules_unavailable');
 	} catch (error) {
 		preflight.error = { code: /^[a-z_]+$/.test(error.message) ? error.message : 'preflight_failed' };
-		const output = arg('--output') || path.join(root, 'experiments/unity-compatibility/results', (candidate?.id || 'unconfigured') + '-' + preflight.observedAt.replace(/[:.]/g, '-') + '.json');
+		const output = arg('--output') || path.join(resultsDir, (candidate?.id || 'unconfigured') + '-' + preflight.observedAt.replace(/[:.]/g, '-') + '.json');
 		fs.mkdirSync(path.dirname(output), { recursive: true }); fs.writeFileSync(output, JSON.stringify(preflight, null, 2) + '\n');
 		console.log(JSON.stringify({ event: 'preflightRefused', output, ...preflight })); process.exitCode = 1; return;
 	}
 	const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-compatibility-'));
 	const proof = path.join(fixture, 'proof');
+	const editorLog = path.join(proof, 'Editor.log');
 	const report = { observedAt: new Date().toISOString(), candidateId: candidate.id, band: candidate.band, editorVersion: candidate.editorVersion, platform, architecture: process.arch,
 		requestedEditorVersion: candidate.editorVersion, observedEditorVersion: preflight.observedEditorVersion, launched: false, passed: false, outcome: 'failed', normalExitConfirmed: false, remainingOwnedPids: [], checks: ['activation', 'handshake', 'console', 'mcp'].map(name => ({ name, status: 'untested' })),
 		isolation: { disposableProject: true, defaultInstallActivationProven: false, port: 'OS-selected fixture port', preferenceKeys: 'two unique fixture-only keys before first import' },
-		dependencies: { newtonsoft: '3.2.2 existing project cache, explicit fixture override of declared 3.2.1; no registry install', modules: 'selected Editor built-in modules' } };
+		dependencies: { newtonsoft: '3.2.2 existing project cache, explicit fixture override of declared 3.2.1; no registry install', modules: 'selected Editor built-in modules' },
+		coreClrAudit: audit };
 	let editor, mcp, connection, prefix;
 	try {
 		fs.mkdirSync(proof);
@@ -227,11 +329,12 @@ async function main() {
 		fs.writeFileSync(path.join(fixture, 'Packages/manifest.json'), JSON.stringify({ dependencies }, null, 2));
 		fs.writeFileSync(path.join(fixture, 'ProjectSettings/ProjectVersion.txt'), 'm_EditorVersion: ' + candidate.editorVersion + '\n');
 		fs.copyFileSync(path.join(__dirname, 'UnityCompatibilitySmoke.cs'), path.join(fixture, 'Assets/Editor/UnityCompatibilitySmoke.cs'));
-		editor = start(unity, ['-batchmode', '-nographics', '-projectPath', fixture, '-executeMethod', 'UnityCompatibilitySmoke.Run', '-logFile', path.join(proof, 'Editor.log')], { env: { ...process.env, UCT_COMPATIBILITY_PROOF: proof }, stdio: 'ignore' });
+		editor = start(unity, ['-batchmode', ...(auditCoreClr ? [] : ['-nographics']), '-projectPath', fixture, '-executeMethod', 'UnityCompatibilitySmoke.Run', '-logFile', editorLog],
+			{ env: { ...process.env, UCT_COMPATIBILITY_PROOF: proof, UCT_COMPATIBILITY_CORECLR: auditCoreClr ? '1' : '0' }, stdio: 'ignore' });
 		if (!Number.isInteger(editor.child.pid)) throw new Error('editor_spawn_failed');
 		fs.writeFileSync(path.join(proof, 'owner.pid'), String(editor.child.pid));
 		report.pid = editor.child.pid; report.launched = true;
-		console.log(JSON.stringify({ event: 'ownedEditorStarted', pid: report.pid, editorVersion: candidate.editorVersion, fixture }));
+		console.log(JSON.stringify({ event: 'ownedEditorStarted', pid: report.pid, editorVersion: candidate.editorVersion, editorBuild, fixture }));
 		const ready = await waitUntil(() => {
 			if (fs.existsSync(path.join(proof, 'error.json'))) throw new Error(JSON.parse(fs.readFileSync(path.join(proof, 'error.json'), 'utf8')).code);
 			if (fs.existsSync(path.join(proof, 'ready.json'))) return JSON.parse(fs.readFileSync(path.join(proof, 'ready.json'), 'utf8'));
@@ -243,6 +346,7 @@ async function main() {
 			typeof ready.isCoreCLR !== 'boolean' || typeof ready.hasDomainReload !== 'boolean' || ready.isCoreCLR === ready.hasDomainReload) throw new Error('activation_identity_mismatch');
 		report.identityConfirmed = true;
 		report.runtime = { isCoreCLR: ready.isCoreCLR, hasDomainReload: ready.hasDomainReload };
+		if (auditCoreClr && !ready.isCoreCLR) throw new Error('coreclr_runtime_required');
 		report.activation = { assembly: ready.assembly, assemblyMvid: ready.assemblyMvid, handlerCount: ready.handlerCount, automaticListenerObserved: ready.automaticListenerObserved, runtime: report.runtime };
 		report.checks[0].status = 'pass';
 		assertListenerOwner(ready.port, report.pid);
@@ -258,7 +362,7 @@ async function main() {
 		publish(path.join(proof, 'console.request'), marker);
 		await waitUntil(() => consoleSeen, 10000, editor);
 		report.checks[2].status = 'pass';
-		mcp = stdioClient(ready.port, fixture);
+		mcp = stdioClient(ready.port, fixture, auditCoreClr);
 		const init = await mcp.call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'compatibility-proof', version: '1' } });
 		if (init.protocolVersion !== '2025-06-18' || init.serverInfo.name !== 'unity-cursor-toolkit') throw new Error('mcp_initialize_mismatch');
 		const list = await mcp.call('tools/list', {});
@@ -276,10 +380,10 @@ async function main() {
 		}
 		if (!captured) throw new Error('mcp_console_marker_missing');
 		report.checks[3].status = 'pass';
+		if (audit) await runCoreClrAudit(mcp, connection, editor, ready, fixture, proof, candidate, audit.checks);
 	} catch (error) {
 		report.error = { code: /^[a-z_]+$/.test(error.message) ? error.message : 'proof_failed' };
-		const { redactUnityTestText } = require('../out/core/unityTestPrivacy');
-		report.diagnostic = redactUnityTestText(error.message, fixture).slice(0, 500);
+		report.diagnostic = diagnosticText(error.message, fixture).slice(0, 500);
 		report.phase = report.launched ? 'checks' : 'setup';
 		const check = report.checks.find(c => c.status !== 'pass');
 		if (check && report.launched) check.status = 'fail';
@@ -292,7 +396,8 @@ async function main() {
 				if (!report.mcpExit) { report.forcedMcpStop = true; await stopOwned(mcp.child); report.mcpExit = await Promise.race([mcp.exit, sleep(5000).then(() => null)]); }
 			}
 			if (editor) {
-				publish(path.join(proof, 'stop.request'), report.error ? '1' : '0');
+				// A directory marker avoids Windows file-sharing races during shutdown.
+				fs.mkdirSync(path.join(proof, report.error ? 'stop.failed' : 'stop.ok'));
 				report.editorExit = await Promise.race([editor.exit, sleep(15000).then(() => null)]);
 				if (!report.editorExit) { report.forcedEditorStop = true; await stopOwned(editor.child); report.editorExit = await Promise.race([editor.exit, sleep(5000).then(() => null)]); }
 				report.normalExitConfirmed = !!report.editorExit && report.editorExit.code === 0 && report.editorExit.signal === null &&
@@ -301,6 +406,11 @@ async function main() {
 				report.ownedPreferencesAbsent = ownedPreferenceNames(prefix).length === 0;
 				report.ownedPreferenceQueryConfirmed = true;
 				if (alive(report.pid) && !report.remainingOwnedPids.includes(report.pid)) report.remainingOwnedPids.push(report.pid);
+				const fixtureError = path.join(proof, 'error.json');
+				if (audit && fs.existsSync(fixtureError)) {
+					const { code } = JSON.parse(fs.readFileSync(fixtureError, 'utf8'));
+					audit.fixtureError = typeof code === 'string' && /^[a-z_]+$/i.test(code) ? code : 'fixture_failed';
+				}
 			}
 		} catch (error) {
 			report.cleanupError = { code: /^[a-z_]+$/.test(error.message) ? error.message : 'cleanup_unconfirmed' };
@@ -312,12 +422,21 @@ async function main() {
 		}
 		report.passed = report.checks.every(c => c.status === 'pass') && report.normalExitConfirmed === true && report.ownedPreferencesAbsent === true && report.ownedPreferenceQueryConfirmed === true && !report.cleanupError && report.listenerOwnerConfirmed === true && report.mcpExit?.code === 0 &&
 			report.mcpExit?.signal === null && !report.forcedMcpStop && !report.forcedEditorStop && Array.isArray(report.remainingOwnedPids) && report.remainingOwnedPids.length === 0;
+		if (audit && fs.existsSync(editorLog)) {
+			const lines = fs.readFileSync(editorLog, 'utf8').split(/\r?\n/);
+			audit.unsupportedApiWarnings = [...new Set(lines.filter(line =>
+				/\bwarning\b.*\b(?:UAC\d+|API\b.*not supported|not supported.*\bAPI)\b/i.test(line))
+				.map(line => diagnosticText(line, fixture)))];
+			if (report.error) audit.compilerErrors = [...new Set(lines.filter(line => /\berror (?:CS|UAC)\d+:/.test(line))
+				.map(line => diagnosticText(line, fixture)))];
+		}
+		if (audit) report.passed = report.passed && Array.isArray(audit.unsupportedApiWarnings) && audit.checks.every(c => c.status === 'pass');
 		report.outcome = report.passed ? 'passed' : 'failed';
-		if (report.passed) validateCompatibilityReport(report, matrix);
-		const output = arg('--output') || path.join(root, 'experiments/unity-compatibility/results', candidate.id + '-' + report.observedAt.replace(/[:.]/g, '-') + '.json');
+		if (report.passed && !audit) validateCompatibilityReport(report, matrix);
+		const output = arg('--output') || path.join(resultsDir, candidate.id + '-' + report.observedAt.replace(/[:.]/g, '-') + '.json');
 		fs.mkdirSync(path.dirname(output), { recursive: true });
 		fs.writeFileSync(output, JSON.stringify(report, null, 2) + '\n');
-		console.log(JSON.stringify({ event: 'ownedProofComplete', output, pid: report.pid, passed: report.passed, checks: report.checks, error: report.error, editorExit: report.editorExit, normalExitConfirmed: report.normalExitConfirmed, remainingOwnedPids: report.remainingOwnedPids }));
+		console.log(JSON.stringify({ event: 'ownedProofComplete', output, pid: report.pid, passed: report.passed, checks: report.checks, auditChecks: audit?.checks, error: report.error, editorExit: report.editorExit, normalExitConfirmed: report.normalExitConfirmed, remainingOwnedPids: report.remainingOwnedPids }));
 		process.exitCode = report.passed ? 0 : 1;
 		// Retain Unity fixtures for local diagnosis. Raw logs never enter repository evidence.
 	}
