@@ -91,30 +91,35 @@ function parseOutput(output: UnityCliOutput, command: string, truncated: boolean
 	const errors = envelope?.errors;
 	const warnings = envelope?.warnings;
 	const valid = !truncated && envelope != null && typeof envelope === 'object'
-		&& typeof envelope.success === 'boolean' && envelope.command === command
+		&& typeof envelope.success === 'boolean' && typeof envelope.command === 'string'
 		&& Object.prototype.hasOwnProperty.call(envelope, 'data')
 		&& Array.isArray(errors) && errors.every(error => error != null && typeof error === 'object'
 			&& typeof error.code === 'string' && typeof error.message === 'string')
 		&& Array.isArray(warnings) && warnings.every(warning => typeof warning === 'string');
-	// Documented CLI exits; undocumented numeric codes must not collapse into an operation failure.
-	if (output.exitCode === null || ![0, 1, 2, 3, 4, 6, 7, 8, 130, 143].includes(output.exitCode)) {
-		const result = failure('unknown_exit', 'Unity CLI returned an undocumented exit: ' + (output.exitCode ?? output.signal ?? 'unknown') + '.', 'Inspect the pinned CLI output; do not retry as a classified operation failure.', output);
-		if (valid && envelope.success === false) { result.error.nativeCode = (errors as { code: string }[])[0]?.code; }
+	const documentedExit = output.exitCode !== null && [0, 1, 2, 3, 4, 6, 7, 8].includes(output.exitCode);
+	const matchesCommand = envelope?.command === command;
+	if (!valid || (documentedExit && (!matchesCommand || (envelope.success === true
+		? output.exitCode !== 0 || (errors as unknown[]).length !== 0
+		: output.exitCode === 0 || (errors as unknown[]).length === 0)))) {
+		const result = failure('invalid_output', 'Unity CLI did not return one complete JSON result.', 'Keep the CLI version pinned and inspect the command output.', output);
+		result.error.outputExcerpt = output.stdout.slice(0, 500);
 		return result;
 	}
-	if (!valid || (envelope.success === true && (output.exitCode !== 0 || (errors as unknown[]).length !== 0))
-		|| (envelope.success === false && (output.exitCode === 0 || (errors as unknown[]).length === 0))) {
-		const result = failure('invalid_output', 'Unity CLI did not return one complete JSON result.', 'Keep the CLI version pinned and inspect the command output.', output);
-		if (!result.ok) { result.error.outputExcerpt = output.stdout.slice(0, 500); }
+	// Documented CLI exits; undocumented numeric codes must not collapse into an operation failure.
+	if (!documentedExit) {
+		const result = failure('unknown_exit', 'Unity CLI returned an undocumented exit: ' + (output.exitCode ?? output.signal ?? 'unknown') + '.', 'Inspect the pinned CLI output; do not retry as a classified operation failure.', output);
+		if (matchesCommand && envelope.success === false) { result.error.nativeCode = (errors as { code: string }[])[0]?.code; }
 		return result;
 	}
 	if (envelope.success === true) {
 		return { ...output, ok: true, data: envelope.data, warnings: warnings as string[] };
 	}
 	const native = (errors as { code: string; message: string }[])[0];
+	const runTimedOut = command === 'run' && output.exitCode === 6 && native.code === 'COMMAND_FAILED'
+		&& /^Unity process timed out after [1-9]\d* seconds\. Terminating\.$/.test(native.message);
 	const code: UnityCliErrorCode = native.code === 'INVALID_COMMAND_ARGS' ? 'invalid_arguments'
 		: native.code === 'TESTS_FAILED' ? 'tests_failed'
-		: native.code === 'TEST_TIMED_OUT' ? 'timed_out' : 'operation_failed';
+		: native.code === 'TEST_TIMED_OUT' || runTimedOut ? 'timed_out' : 'operation_failed';
 	const result = failure(code, native.message, code === 'invalid_arguments' ? 'Check the arguments against the pinned CLI help.'
 		: code === 'tests_failed' ? 'Inspect the test results and fix the failing tests.'
 		: code === 'timed_out' ? 'Inspect the Editor log before retrying with a longer deadline.'

@@ -5902,6 +5902,7 @@ async function testUnityCliAdapter() {
 		['compiler failure stays generic', proof('run-cached-framework-incompatible'), 'run', 'operation_failed', 'COMMAND_FAILED'],
 		['failing test', proof('edit-fail'), 'test', 'tests_failed', 'TESTS_FAILED'],
 		['CLI test deadline', proof('test-timeout'), 'test', 'timed_out', 'TEST_TIMED_OUT'],
+		['CLI run deadline', proof('run-timeout'), 'run', 'timed_out', 'COMMAND_FAILED'],
 		['invalid test argument', proof('test-list'), 'test', 'invalid_arguments', 'INVALID_COMMAND_ARGS'],
 		['native Ctrl+C', proof('test-cancel'), 'test', 'cancelled', undefined],
 		['mixed build framing', proof('build-dirty-versioned'), 'build', 'invalid_output', undefined],
@@ -5921,6 +5922,7 @@ async function testUnityCliAdapter() {
 	await testAsync('CLI rejects truncated, trailing and contradictory JSON instead of partial success', async () => {
 		for (const record of [
 			{ ...version, stdout: version.stdout.trim().slice(0, -1) },
+			{ ...version, exitCode: 97, stdout: version.stdout.trim().slice(0, -1) },
 			{ ...version, stdout: version.stdout + '\n' + version.stdout },
 			{ ...version, exitCode: 6 },
 			{ ...version, stdout: version.stdout + 'x'.repeat(1024 * 1024) }
@@ -5928,6 +5930,9 @@ async function testUnityCliAdapter() {
 			const result = await replay(record, 'version');
 			assert.strictEqual(result.ok, false);
 			assert.strictEqual(result.error.code, 'invalid_output');
+			assert.strictEqual(result.error.outputExcerpt, record.stdout.slice(0, 500));
+			assert.strictEqual(result.exitCode, record.exitCode);
+			assert.strictEqual('data' in result, false);
 		}
 		const unknown = await replay({ ...proof('run-cached-framework-incompatible'), exitCode: 97 }, 'run');
 		assert.strictEqual(unknown.error.code, 'unknown_exit');

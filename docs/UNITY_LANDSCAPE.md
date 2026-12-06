@@ -271,7 +271,7 @@ closed. Native codes and raw exit/signal values remain in the typed result.
 | Project open in another Editor | project_locked / COMMAND_FAILED, exit 6 | Close that Editor normally; captured beta.12 test against an owned 6000.3.28f1 batch Editor holding Temp/UnityLockfile, no second Editor started. The CLI test adapter refuses earlier on the lockfile with no CLI spawn |
 | Compiler failure | operation_failed / COMMAND_FAILED, exit 6 | Inspect the Editor log; captured framework ambiguity remains generic |
 | Failing tests | tests_failed / TESTS_FAILED, exit 8 | Inspect the NUnit results; captured deliberate failure |
-| CLI test timeout | timed_out / TEST_TIMED_OUT, exit 6 | Inspect incomplete results before retrying; captured timeout |
+| Native CLI run or test timeout | timed_out / COMMAND_FAILED for the captured run message or TEST_TIMED_OUT for tests, exit 6 | Review the Editor log before retrying. The proof runner recorded no remaining owned Editor for either capture. |
 | Native Ctrl+C | cancelled; exit 130 | Captured native PTY interruption; no claim that Node kill reproduces Ctrl+C |
 | Caller timeout / abort | timed_out / cancelled; raw exit retained | Owned Node process-tree test confirms parent/child exit and unrelated sentinel survival on Windows |
 | Cleanup not confirmed | cleanup_failed; terminationReason retained | Inspect the owned process before retrying; simulated helper refusal is distinct from completed cleanup |
@@ -281,7 +281,8 @@ closed. Native codes and raw exit/signal values remain in the typed result.
 | Non-specific CLI failure | operation_failed; native code and exit retained | Inspect source diagnostics; no invented native subtype |
 | Undocumented exit code | unknown_exit; native code, exit and streams retained | Inspect the pinned CLI output; recorded generic envelope with an injected unknown numeric exit protects this boundary |
 | Missing module / build failure | invalid_output for mixed captures; operation_failed for the exit 2 iOS refusal; no module-specific native code | Android and iOS absence is demonstrated in the Editor log/inventory, not a CLI module preflight; specific classification pending |
-| Authentication, ambiguous installed Editors | Capture and specific classification pending | Do not infer these from generic COMMAND_FAILED; RUG-549 acceptance remains partial |
+| Multiple installations match the declared Editor | ambiguous_editor; test adapter preflight | Correct the duplicate rows in `unity editors -i`. The test fixture verifies that the adapter does not start a test run. |
+| Authentication failure | Capture and specific classification pending | A generic COMMAND_FAILED does not identify an authentication error. |
 
 Streams are bounded to 1,048,576 characters each. Windows cancellation invokes
 `taskkill /PID <owned CLI PID> /T /F` directly and waits for utility success
