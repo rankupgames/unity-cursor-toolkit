@@ -936,7 +936,28 @@ async function testUnityEditorLauncher() {
 		readUnityEditorLaunchFailure,
 		matchesUnityProjectInfo
 	} = require(path.join(outDir, 'core', 'unityEditorLauncher'));
-	const { stopOwnedUnityEditor } = require(path.join(outDir, 'core', 'ownedUnityEditor'));
+	const { shouldStopEditorAfterPanelClose, stopOwnedUnityEditor } = require(path.join(outDir, 'core', 'ownedUnityEditor'));
+
+	test('closing a viewport preserves a reused Editor connection and cancels a pending viewport launch', () => {
+		const projectPath = '/workspace/UnityProject';
+		const owned = { projectPath, sessionOwned: true };
+		assert.strictEqual(shouldStopEditorAfterPanelClose(undefined, projectPath, false), false);
+		assert.strictEqual(shouldStopEditorAfterPanelClose({ ...owned, sessionOwned: false }, projectPath, false), false);
+		assert.strictEqual(shouldStopEditorAfterPanelClose(undefined, projectPath, true), true);
+		assert.strictEqual(shouldStopEditorAfterPanelClose(owned, projectPath, false), true);
+		assert.strictEqual(shouldStopEditorAfterPanelClose(owned, '/workspace/OtherProject', false), false);
+	});
+
+	test('legacy launch attachment preserves the handshake without granting shutdown identity', () => {
+		const projectPath = '/workspace/UnityProject';
+		const unityVersion = '6000.3.9f1';
+		const desiredPid = 12345;
+		const legacy = { result: { projectPath, unityVersion } };
+		const differentEditor = { result: { projectPath, unityVersion, editorPid: desiredPid + 1 } };
+		assert.strictEqual(matchesUnityProjectInfo(projectPath, unityVersion, legacy, desiredPid, { allowMissingPid: true }), true);
+		assert.strictEqual(matchesUnityProjectInfo(projectPath, unityVersion, legacy, desiredPid), false);
+		assert.strictEqual(matchesUnityProjectInfo(projectPath, unityVersion, differentEditor, desiredPid, { allowMissingPid: true }), false);
+	});
 
 	await testAsync('owned Editor shutdown requires exact bridge identity, safe save, and normal process exit', async () => {
 		const projectPath = path.join(os.tmpdir(), 'owned-editor-fixture');

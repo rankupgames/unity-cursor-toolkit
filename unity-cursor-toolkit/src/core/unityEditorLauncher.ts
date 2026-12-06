@@ -151,7 +151,13 @@ export function parseUnityProjectVersion(versionText: string): string | null {
 	return version != null && UNITY_EDITOR_VERSION_PATTERN.test(version) ? version : null;
 }
 
-export function matchesUnityProjectInfo(projectPath: string, expectedVersion: string | null, response: Record<string, unknown> | null, expectedPid?: number): boolean {
+export function matchesUnityProjectInfo(
+	projectPath: string,
+	expectedVersion: string | null,
+	response: Record<string, unknown> | null,
+	expectedPid?: number,
+	{ allowMissingPid = false }: { allowMissingPid?: boolean } = {}
+): boolean {
 	const result = response?.result;
 	let projectInfo: Record<string, unknown> | null = null;
 	if (typeof result === 'string') {
@@ -175,7 +181,7 @@ export function matchesUnityProjectInfo(projectPath: string, expectedVersion: st
 	}
 	// Exact version matching prevents attachment to a different installed Editor.
 	return response?.error !== true && projectInfo?.unityVersion === expectedVersion
-		&& (expectedPid == null || projectInfo.editorPid === expectedPid);
+		&& (expectedPid == null || projectInfo.editorPid === expectedPid || (allowMissingPid && projectInfo.editorPid === undefined));
 }
 
 function normalizeUnityProjectPath(projectPath: string): string {

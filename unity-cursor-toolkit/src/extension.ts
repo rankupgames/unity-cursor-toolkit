@@ -16,7 +16,7 @@ import { ModuleLoader } from './core/moduleLoader';
 import { StatusBarController } from './core/statusBarController';
 import { ConnectionState } from './core/types';
 import { hideUnityEditor, launchOrReuseUnityEditor, matchesUnityProjectInfo, readUnityEditorLaunchFailure, readUnityProjectVersion, requireUnityProjectVersion, UnityEditorLaunchError, UnityEditorLaunchResult } from './core/unityEditorLauncher';
-import { stopOwnedUnityEditor, UnityEditorStopError } from './core/ownedUnityEditor';
+import { shouldStopEditorAfterPanelClose, stopOwnedUnityEditor, UnityEditorStopError } from './core/ownedUnityEditor';
 import {
 	ModuleContext,
 	IMessageHandler,
@@ -109,7 +109,9 @@ export function activate(context: vscode.ExtensionContext): void {
 	moduleLoader.register(new DebugModule());
 	moduleLoader.register(new RemoteShellModule());
 	moduleLoader.register(new ViewportPrototypeModule(async () => {
-		if (viewportRequestedConnection || (ownedEditor != null && ownedEditor.launch.projectPath === getLinkedProjectPath())) {
+		const viewportLaunchPending = viewportRequestedConnection && pendingConnectionAttempt != null
+			&& connection.info.state !== ConnectionState.Connected;
+		if (shouldStopEditorAfterPanelClose(ownedEditor?.launch, getLinkedProjectPath() ?? undefined, viewportLaunchPending)) {
 			await disconnectOwnedEditor();
 		}
 	}));
@@ -421,7 +423,8 @@ async function connectToLinkedUnityProjectOnce(projectPath: string, generation: 
 		if (isConnectionRequestCurrent(generation) === false) {
 			return null;
 		}
-		if (matchesUnityProjectInfo(projectPath, expectedVersion, response, expectedPid)) {
+		// Older packages can attach. Shutdown still requires a PID on the shutdown socket.
+		if (matchesUnityProjectInfo(projectPath, expectedVersion, response, expectedPid, { allowMissingPid: true })) {
 			const projectInfo = typeof response?.result === 'string' ? JSON.parse(response.result) : response?.result;
 			connection.acceptProjectInfo(projectInfo, projectPath);
 			return port;
@@ -527,9 +530,6 @@ function sleep(ms: number): Promise<void> {
 function listenToConnectionState(): void {
 	connection.onStateChanged((info) => {
 		statusBar.update(info.state, info.port);
-		if (info.state === ConnectionState.Reconnecting && ownedEditor?.port != null && ownedEditor.port === info.port) {
-			void disconnectOwnedEditor();
-		}
 	});
 }
 

@@ -9,6 +9,14 @@ export class UnityEditorStopError extends Error {
 	}
 }
 
+export function shouldStopEditorAfterPanelClose(
+	launch: UnityEditorLaunchResult | undefined,
+	linkedProjectPath: string | undefined,
+	viewportLaunchPending: boolean
+): boolean {
+	return viewportLaunchPending || (launch?.sessionOwned === true && launch.processError == null && launch.projectPath === linkedProjectPath);
+}
+
 export async function stopOwnedUnityEditor(
 	launch: UnityEditorLaunchResult,
 	version: string,
