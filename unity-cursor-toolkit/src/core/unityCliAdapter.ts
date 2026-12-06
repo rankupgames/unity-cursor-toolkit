@@ -195,6 +195,12 @@ export class UnityCliAdapter {
 		if (process.platform === 'win32' && !/\.exe$/i.test(binaryPath)) {
 			return failure('unsupported_binary', 'Unity CLI requires a native executable on Windows.', 'Select unity.exe; shell wrappers are not used.');
 		}
+		let responseCommand = command;
+		if (command === 'editors' && args[0] === 'module' && args[1] === 'list') {
+			responseCommand = 'editor-modules';
+		} else if (command === 'pipeline' && ['list-versions', 'install', 'list'].includes(args[0])) {
+			responseCommand = 'pipeline ' + args[0];
+		}
 		return new Promise<UnityCliResult>(resolve => {
 			let stdout = '', stderr = '', truncated = false, finished = false, stopping = false, exited = false, closed = false;
 			let exitCode: number | null = null, signal: NodeJS.Signals | null = null;
@@ -251,7 +257,7 @@ export class UnityCliAdapter {
 			child.once('exit', (code, exitSignal) => { exited = true; exitCode = code; signal = exitSignal; });
 			child.once('close', (code, exitSignal) => {
 				closed = true; exitCode = code; signal = exitSignal; closeResolve();
-				if (!stopping) { finish(parseOutput(output(), command === 'pipeline' && ['list-versions', 'install', 'list'].includes(args[0]) ? 'pipeline ' + args[0] : command, truncated)); }
+				if (!stopping) { finish(parseOutput(output(), responseCommand, truncated)); }
 			});
 		});
 	}
