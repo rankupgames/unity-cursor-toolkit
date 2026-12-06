@@ -1,0 +1,179 @@
+{
+  "capturedAt": "2026-12-06T08:27:35.186Z",
+  "cliVersion": "1.0.0-beta.12",
+  "platform": "windows-x64",
+  "binarySha256": "3010efdd511df0ca631ba3d51e720afd0cfb19d6446bbf6fd38db39d78cfef6d",
+  "authenticode": "Valid",
+  "installedEditors": [
+    {
+      "version": "7000.0.0a16",
+      "architecture": "x86_64"
+    },
+    {
+      "version": "6000.6.9f1",
+      "architecture": "x86_64"
+    },
+    {
+      "version": "6000.3.28f1",
+      "architecture": "x86_64"
+    },
+    {
+      "version": "6000.3.9f1",
+      "architecture": "x86_64"
+    }
+  ],
+  "realProject": {
+    "name": "CursorUnityTool",
+    "declaredVersion": "6000.3.9f1",
+    "architecture": "x86_64"
+  },
+  "moduleInventory": [
+    {
+      "args": [
+        "editors",
+        "module",
+        "list",
+        "6000.3.9f1",
+        "--format",
+        "json",
+        "--no-banner",
+        "--no-log-proxy",
+        "--non-interactive"
+      ],
+      "editorVersion": "6000.3.9f1",
+      "id": "ios",
+      "name": "iOS Build Support",
+      "status": "Installed"
+    },
+    {
+      "args": [
+        "editors",
+        "module",
+        "list",
+        "6000.3.28f1",
+        "--format",
+        "json",
+        "--no-banner",
+        "--no-log-proxy",
+        "--non-interactive"
+      ],
+      "editorVersion": "6000.3.28f1",
+      "id": "ios",
+      "name": "iOS Build Support",
+      "status": "Available"
+    }
+  ],
+  "missingModule": {
+    "target": "iOS",
+    "code": "missing_module",
+    "projectVersion": "6000.3.28f1",
+    "moduleId": "ios",
+    "message": "iOS Build Support for Unity 6000.3.28f1 is missing.",
+    "recovery": "Install iOS Build Support for Unity 6000.3.28f1 in Unity Hub before building.",
+    "commands": [
+      [
+        "version"
+      ],
+      [
+        "editors",
+        "-i"
+      ],
+      [
+        "editors",
+        "module",
+        "list",
+        "6000.3.28f1"
+      ]
+    ],
+    "buildStarted": false,
+    "playerExists": false
+  },
+  "runs": [
+    {
+      "name": "missing-editor",
+      "declaredVersion": "6000.6.999f1",
+      "selectedVersion": null,
+      "observedEditors": [],
+      "ownedEditorsRemaining": 0,
+      "exitCode": 6,
+      "nativeCode": "COMMAND_FAILED",
+      "resultCommand": "run",
+      "args": [
+        "run",
+        "<project:missing-editor>",
+        "--timeout",
+        "160",
+        "--log-file",
+        "<editor-log>",
+        "--format",
+        "json",
+        "--no-banner",
+        "--no-log-proxy",
+        "--non-interactive"
+      ],
+      "nativeMessage": "Editor 6000.6.999f1 (x86_64) is not installed. Re-run with --allow-install to install it automatically."
+    },
+    {
+      "name": "isolated",
+      "declaredVersion": "6000.3.28f1",
+      "selectedVersion": "6000.3.28f1",
+      "observedEditors": [
+        {
+          "version": "6000.3.28f1",
+          "architecture": "x86_64",
+          "directChild": true
+        }
+      ],
+      "ownedEditorsRemaining": 0,
+      "exitCode": 0,
+      "nativeCode": null,
+      "resultCommand": "run",
+      "args": [
+        "run",
+        "<project:isolated>",
+        "--timeout",
+        "160",
+        "--log-file",
+        "<editor-log>",
+        "--format",
+        "json",
+        "--no-banner",
+        "--no-log-proxy",
+        "--non-interactive"
+      ],
+      "projectPathMatched": true
+    },
+    {
+      "name": "real",
+      "declaredVersion": "6000.3.9f1",
+      "selectedVersion": "6000.3.9f1",
+      "observedEditors": [
+        {
+          "version": "6000.3.9f1",
+          "architecture": "x86_64",
+          "directChild": true
+        }
+      ],
+      "ownedEditorsRemaining": 0,
+      "exitCode": 0,
+      "nativeCode": null,
+      "resultCommand": "run",
+      "args": [
+        "run",
+        "<project:real>",
+        "--timeout",
+        "160",
+        "--log-file",
+        "<editor-log>",
+        "--format",
+        "json",
+        "--no-banner",
+        "--no-log-proxy",
+        "--non-interactive"
+      ],
+      "projectPathMatched": true
+    }
+  ],
+  "projectInputsUnchanged": true,
+  "inventoryUnchanged": true
+}

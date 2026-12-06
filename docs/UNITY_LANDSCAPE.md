@@ -238,12 +238,12 @@ the recorded exit and result are reported separately from those messages.
 | run-reserved-flag.json / build-reserved-flag.json | Exit 6 for forwarded quit/nographics flags | CLI-managed reserved flags must not be repeated |
 
 The build method honors the forwarded buildTarget and buildOutput arguments. A custom method remains responsible for its build options.
-The Android refusal comes from BuildPipeline, not a proven CLI module preflight. The real sample's declared Editor remains `6000.3.9f1`;
-CLI-driven real-project launch/resolution is not established by the isolated fixture.
+The Android refusal comes from BuildPipeline. The [December resolution proof](#exact-editor-and-module-resolution-2026-12-06)
+covers the real sample and the Toolkit's module preflight.
 
 The 2026-10-09 native/default-path checks retain three separate outcomes for Unity 6000.6.4f1: [the no-profile Android request](../experiments/unity-cli-baseline/captures/2026-10-09-cli-1.0.0-beta.12-editor-6000.6.4f1-windows-x64-missing-module-native.json) exits 2 with a desktop-target refusal;
 [Android profile creation](../experiments/unity-cli-baseline/captures/2026-10-09-cli-1.0.0-beta.12-editor-6000.6.4f1-windows-x64-missing-module-profile.json) exits 0; [the profile build](../experiments/unity-cli-baseline/captures/2026-10-09-cli-1.0.0-beta.12-editor-6000.6.4f1-windows-x64-missing-module-profile-build.json) exits 0, produces no APK, and records a module error.
-These captures do not establish the cause or a named missing-module nonzero refusal. The original source project was not launched; RUG-546 remains incomplete.
+The October proof used an isolated project. These native build results contain a generic target or build error.
 
 Shared pre-existing build outputs remain present after failed cases. A presence flag does not mean a failed case created a Player.
 
@@ -298,6 +298,27 @@ The root, open, build, run, test and module-list help output is byte-identical t
 | `build --target iOS --execute-method` | Exit 6; only `6000.3.28f1` started; the log reports unsupported build target | No alternate launch of `6000.3.9f1`; the CLI error does not name the missing module |
 
 The `test` command rejects `--log-file` with exit 2. See the [pinned exit-code table](#exit-codes) for the other recorded outcomes.
+
+#### Exact Editor and module resolution, 2026-12-06
+
+The [Windows resolution capture](../experiments/unity-cli-baseline/captures/2026-12-06-cli-1.0.0-beta.12-windows-x64-editor-resolution.json)
+uses the signed beta.12 binary with four installed x86-64 Editors. The noninteractive runs read each
+declared version from `ProjectSettings/ProjectVersion.txt`. The process observer matched the launched
+Editor executable against the installed inventory, and the Editor log confirmed its engine version.
+
+| Project | Declared Editor | Observed result |
+| --- | --- | --- |
+| `CursorUnityTool` | 6000.3.9f1 | The CLI launched 6000.3.9f1 and exited 0. |
+| Isolated project | 6000.3.28f1 | The CLI launched 6000.3.28f1 and exited 0. |
+| Missing Editor fixture | 6000.6.999f1 | The CLI named the missing version, exited 6, and started no Editor. |
+
+The Toolkit's build preflight uses the pinned CLI's exact-version module inventory. iOS Build Support
+was installed for 6000.3.9f1 and available for installation on 6000.3.28f1. The Toolkit returned
+`missing_module` and named iOS Build Support for 6000.3.28f1 before issuing a build command.
+It performed only the version, installed-Editor, and module-list queries in that case.
+
+Both successful runs closed their batch Editors. The real sample's version and package inputs,
+its Git status, and the installed Editor inventory matched their pre-run state.
 
 ### Adapter failure matrix
 
