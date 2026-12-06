@@ -447,8 +447,8 @@ function writeLaunchLockRecord(fd: number, record: LaunchLockRecord): void {
 
 function sameLockFile(lockPath: string, fd: number): boolean {
 	try {
-		const pathStats = fs.statSync(lockPath);
-		const fdStats = fs.fstatSync(fd);
+		const pathStats = fs.statSync(lockPath, { bigint: true });
+		const fdStats = fs.fstatSync(fd, { bigint: true });
 		return pathStats.dev === fdStats.dev && pathStats.ino === fdStats.ino;
 	} catch {
 		return false;

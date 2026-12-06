@@ -1167,9 +1167,13 @@ async function testUnityEditorLauncher() {
 		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-launch-lock-race-'));
 		const projectPath = path.join(tmpDir, 'CursorUnityTool');
 		const editorPath = '/Applications/Unity/Hub/Editor/6000.3.9f1/Unity.app/Contents/MacOS/Unity';
+		const originalStatSync = fs.statSync;
 		const originalFstatSync = fs.fstatSync;
 		const originalRenameSync = fs.renameSync;
+		const originalIdentity = 9007199254740992n;
+		const replacementIdentity = originalIdentity + 1n;
 		let replacementInjected = false;
+		let launchLockFd;
 		let child;
 		try {
 			const replaceLock = lockPath => {
@@ -1181,14 +1185,27 @@ async function testUnityEditorLauncher() {
 				fs.writeFileSync(lockPath, JSON.stringify(replacement, null, 2) + '\n', 'utf8');
 				replacementInjected = true;
 			};
-			fs.fstatSync = fd => {
+			fs.statSync = (file, options) => {
+				const stats = originalStatSync(file, options);
+				if (stats && typeof file === 'string' && path.dirname(file) === tmpDir && file.endsWith('.lock.json')) {
+					const identity = replacementInjected ? replacementIdentity : originalIdentity;
+					stats.ino = typeof stats.ino === 'bigint' ? identity : Number(identity);
+				}
+				return stats;
+			};
+			fs.fstatSync = (fd, options) => {
 				if (!replacementInjected) {
 					const lockPath = fs.readdirSync(tmpDir).map(name => path.join(tmpDir, name)).find(candidate => candidate.endsWith('.lock.json'));
 					if (lockPath != null) {
+						launchLockFd = fd;
 						replaceLock(lockPath);
 					}
 				}
-				return originalFstatSync(fd);
+				const stats = originalFstatSync(fd, options);
+				if (fd === launchLockFd) {
+					stats.ino = typeof stats.ino === 'bigint' ? originalIdentity : Number(originalIdentity);
+				}
+				return stats;
 			};
 
 			const result = launchUnityEditor(projectPath, {
@@ -1214,6 +1231,7 @@ async function testUnityEditorLauncher() {
 			assert.ok(result.ownershipError, 'the returned process result must report degraded ownership');
 			assert.strictEqual(result.ownershipError.code, 'lock-failed');
 		} finally {
+			fs.statSync = originalStatSync;
 			fs.fstatSync = originalFstatSync;
 			child?.emit('exit', 0, null);
 			fs.rmSync(tmpDir, { recursive: true, force: true });
