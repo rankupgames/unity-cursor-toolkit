@@ -26,7 +26,7 @@ namespace UnityCursorToolkit.TestRunnerIntegration
 		private static int _pid;
 		private static bool _initialized, _quitting, _foreignActive;
 		private static double _lastHeartbeat;
-		private static MethodInfo _cancel, _isRunning, _getRunner;
+		private static MethodInfo _cancel, _isRunning, _getRunner, _getAllRunners;
 		private static PropertyInfo _holder;
 		private static object _observedHolder;
 		private static bool _seenRegisteredActive, _probeFailed, _probeSupported;
@@ -115,7 +115,7 @@ namespace UnityCursorToolkit.TestRunnerIntegration
 			}
 			_api = null; _callbacks = null; _initialized = false; _progress = null;
 			_observedHolder = null; _seenRegisteredActive = false;
-			_holder = null; _getRunner = null; _isRunning = null; _cancel = null; _probeSupported = false;
+			_holder = null; _getRunner = null; _getAllRunners = null; _isRunning = null; _cancel = null; _probeSupported = false;
 		}
 
 		// A null request binds the production facade's sink after handler recreation.
@@ -310,7 +310,7 @@ namespace UnityCursorToolkit.TestRunnerIntegration
 				object package = find?.Invoke(null, new object[] { typeof(TestRunnerApi).Assembly });
 				string name = package == null ? null : (string)packageType.GetProperty("name")?.GetValue(package, null);
 				string version = package == null ? null : (string)packageType.GetProperty("version")?.GetValue(package, null);
-				if (name != "com.unity.test-framework" || (version != "1.6.0" && version != "1.8.0" && version != "1.9.0")) return false;
+				if (name != "com.unity.test-framework" || (version != "1.4.6" && version != "1.6.0" && version != "1.8.0" && version != "1.9.0")) return false;
 				Type api = typeof(TestRunnerApi);
 				_holder = api.GetProperty("m_testJobDataHolder", BindingFlags.NonPublic | BindingFlags.Static);
 				Type holderType = api.Assembly.GetType("UnityEditor.TestTools.TestRunner.TestRun.ITestJobDataHolder");
@@ -319,9 +319,28 @@ namespace UnityCursorToolkit.TestRunnerIntegration
 					|| _holder.GetGetMethod(true) == null || !_holder.GetGetMethod(true).IsStatic
 					|| _holder.GetGetMethod(true).GetParameters().Length != 0 || _holder.GetIndexParameters().Length != 0) return false;
 				_getRunner = holderType.GetMethod("GetRunner", new[] { typeof(string) });
-				_isRunning = api.GetMethod("IsRunning", BindingFlags.NonPublic | BindingFlags.Static,
-					null, new[] { typeof(string) }, null);
-				return _getRunner?.ReturnType == runnerType && !_getRunner.IsStatic && _isRunning?.ReturnType == typeof(bool);
+				// Framework 1.4.6 exposes the active state on the exact registered runner.
+				bool legacyRunner = version == "1.4.6";
+				_isRunning = legacyRunner
+					? runnerType.GetMethod("IsRunningJob", BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null)
+					: api.GetMethod("IsRunning", BindingFlags.NonPublic | BindingFlags.Static, null, new[] { typeof(string) }, null);
+				_getAllRunners = legacyRunner ? holderType.GetMethod("GetAllRunners", Type.EmptyTypes) : null;
+				return _getRunner?.ReturnType == runnerType && !_getRunner.IsStatic && _isRunning?.ReturnType == typeof(bool)
+					&& (!legacyRunner || _getAllRunners?.ReturnType == runnerType.MakeArrayType() && !_getAllRunners.IsStatic);
+			}
+			catch (Exception) { return false; }
+		}
+
+		private static bool HasExclusiveLegacyPlayModeRun()
+		{
+			if (_getAllRunners == null || _probeFailed || !_seenRegisteredActive || _job.snapshot.mode != "PlayMode") return false;
+			try
+			{
+				object holder = _holder.GetValue(null, null);
+				if (!ReferenceEquals(holder, _observedHolder)) return false;
+				object runner = _getRunner.Invoke(holder, new[] { _job.frameworkGuid });
+				Array runners = (Array)_getAllRunners.Invoke(holder, null);
+				return runner != null && runners?.Length == 1 && ReferenceEquals(runner, runners.GetValue(0));
 			}
 			catch (Exception) { return false; }
 		}
@@ -335,7 +354,9 @@ namespace UnityCursorToolkit.TestRunnerIntegration
 				if (holder == null) throw new InvalidOperationException();
 				if (_seenRegisteredActive && !ReferenceEquals(holder, _observedHolder)) throw new InvalidOperationException();
 				object runner = _getRunner.Invoke(holder, new object[] { _job.frameworkGuid });
-				bool active = (bool)_isRunning.Invoke(null, new object[] { _job.frameworkGuid });
+				bool active = _isRunning.IsStatic
+					? (bool)_isRunning.Invoke(null, new[] { _job.frameworkGuid })
+					: runner != null && (bool)_isRunning.Invoke(runner, null);
 				if (runner != null && active)
 				{
 					_observedHolder = holder; _seenRegisteredActive = true;
@@ -527,7 +548,8 @@ namespace UnityCursorToolkit.TestRunnerIntegration
 			{
 				if (_quitting) return;
 				if (_foreignActive && (_job == null || !_job.callbackConflict)) { _foreignActive = false; SessionState.SetBool(_stateKey + ".foreign", false); }
-				if (_job == null || !_job.nativePending || !_job.started) return;
+				// Framework 1.4.6 can omit RunStarted across Play Mode domain reload.
+				if (_job == null || !_job.nativePending || (!_job.started && !HasExclusiveLegacyPlayModeRun())) return;
 				var matched = new HashSet<int>();
 				bool unexpected = false;
 				var pending = new Stack<ITestResultAdaptor>(); pending.Push(result);

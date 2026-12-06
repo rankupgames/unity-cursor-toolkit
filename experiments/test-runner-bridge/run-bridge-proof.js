@@ -70,8 +70,19 @@ async function run(editor, present) {
 	const dependencies = {};
 	const builtin = path.join(path.dirname(editor), 'Data', 'Resources', 'PackageManager', 'BuiltInPackages');
 	for (const name of fs.readdirSync(builtin)) { const pkg = json(path.join(builtin, name, 'package.json')); if (pkg?.name?.startsWith('com.unity.modules.')) dependencies[pkg.name] = pkg.version; }
-	const frameworkVersion = json(path.join(builtin, 'com.unity.test-framework', 'package.json')).version;
+	const frameworkDirectory = arg('--framework-dir') || path.join(builtin, 'com.unity.test-framework');
+	const framework = json(path.join(frameworkDirectory, 'package.json'));
+	assert.equal(framework?.name, 'com.unity.test-framework');
+	const frameworkVersion = framework.version;
 	if (present) dependencies['com.unity.test-framework'] = frameworkVersion;
+	if (present && arg('--framework-dir')) {
+		const nunitDirectory = arg('--nunit-dir');
+		const nunit = nunitDirectory && json(path.join(nunitDirectory, 'package.json'));
+		assert.equal(nunit?.name, 'com.unity.ext.nunit');
+		assert.equal(nunit.version, framework.dependencies['com.unity.ext.nunit']);
+		fs.cpSync(frameworkDirectory, path.join(fixture, 'Packages', framework.name), { recursive: true });
+		fs.cpSync(nunitDirectory, path.join(fixture, 'Packages', nunit.name), { recursive: true });
+	}
 	fs.writeFileSync(path.join(fixture, 'Packages', 'manifest.json'), JSON.stringify({ dependencies }, null, 2));
 	fs.writeFileSync(path.join(fixture, 'ProjectSettings', 'ProjectVersion.txt'), 'm_EditorVersion: ' + version + '\n');
 	fs.copyFileSync(path.join(__dirname, 'TestBridgeFixture.cs'), path.join(assets, 'Editor', 'TestBridgeFixture.cs'));
@@ -89,7 +100,7 @@ async function run(editor, present) {
 	}
 	if (present && !listOnly) { const observer = path.join(assets, 'Editor', 'Observer'); fs.mkdirSync(observer); fs.copyFileSync(path.join(__dirname, 'FrameworkObserver.cs'), path.join(observer, 'FrameworkObserver.cs')); fs.writeFileSync(path.join(observer, 'Observer.asmdef'), JSON.stringify({name:'UCT.Proof.Observer',references:['UnityEditor.TestRunner','UnityEngine.TestRunner'],includePlatforms:['Editor'],autoReferenced:false}, null, 2)); }
 	const record = { case: present ? 'present' : 'absent', editorVersion: version, testFramework: present ? frameworkVersion : null,
-		frameworkSourceHashes: ['UnityEditor.TestRunner/Api/TestRunnerApi.cs', 'UnityEditor.TestRunner/TestRun/TestJobRunner.cs', 'UnityEditor.TestRunner/TestRun/TestJobDataHolder.cs', 'UnityEditor.TestRunner/TestRun/Tasks/Events/RunFinishedInvocationEvent.cs'].map(file => ({file, sha256:hash(path.join(builtin, 'com.unity.test-framework', file))})),
+		frameworkSourceHashes: ['UnityEditor.TestRunner/Api/TestRunnerApi.cs', 'UnityEditor.TestRunner/TestRun/TestJobRunner.cs', 'UnityEditor.TestRunner/TestRun/TestJobDataHolder.cs', 'UnityEditor.TestRunner/TestRun/Tasks/Events/RunFinishedInvocationEvent.cs'].map(file => ({file, sha256:hash(path.join(frameworkDirectory, file))})),
 		sourceHashes: ['Editor/HotReloadHandler.cs', 'Editor/MCP/Tests/TestRunnerTool.cs', 'Editor/TestRunnerIntegration/TestRunnerAdapter.cs',
 			'Editor/TestRunnerIntegration/UnityCursorToolkit.TestRunnerIntegration.Editor.asmdef'].map(file => ({ file, sha256: hash(path.join(packageRoot, file)) })),
 		passed: false, cases: [], debugLogsEnabled: true };
@@ -161,8 +172,18 @@ async function run(editor, present) {
 			}
 			const tooLarge = await execute('run_tests', { mode: 'EditMode', filter: { assembly: 'UCT.Proof.EditMode', test: 'BridgeProof.Scope.Arithmetic.Oversize' } }, 'oversize-explicit-error');
 			assert.equal(tooLarge.status, 'error'); assert.equal(tooLarge.error?.code, 'result_too_large'); assert.equal(tooLarge.tests.length, 0);
-			const play = await execute('run_tests', { mode: 'PlayMode', filter: { test: 'BridgeProof.Play.Waiting.Heartbeats' } }, 'play-reload-and-heartbeat');
+			const playFilter = { test: 'BridgeProof.Play.Waiting.Heartbeats' };
+			const playList = await execute('list_tests', { mode: 'PlayMode', filter: playFilter }, 'play-list-without-execution');
+			assert.equal(playList.status, 'listed'); assert.deepEqual(playList.selection, [playFilter.test]); assert.equal(playList.summary.notRun, 1);
+			const publicProgress = [];
+			const play = await execute('run_tests', { mode: 'PlayMode', filter: playFilter }, 'play-reload-and-heartbeat', {
+				reportProgress: (completed, total, status) => publicProgress.push({ completed, total, status })
+			});
 			assert.equal(play.status, 'completed'); assert.equal(play.summary.passed, 1);
+			assert.equal(publicProgress[0]?.status, 'bridge ' + version + ': selected');
+			assert(publicProgress.some(event => event.status.endsWith(': running')));
+			assert(publicProgress.some(event => event.completed === 1 && event.total === 1));
+			record.publicProgress = publicProgress;
 			const heartbeats = sender.progress.filter(item => item.runId === play.runId && item.phase === 'heartbeat');
 			assert(heartbeats.length >= 2, 'PlayMode requires live heartbeats after reload.');
 			const controller = new AbortController(); activeController = controller;

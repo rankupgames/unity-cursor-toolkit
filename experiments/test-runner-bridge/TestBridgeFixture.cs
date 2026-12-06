@@ -57,7 +57,8 @@ internal static partial class TestBridgeFixture
 		if (!Owner) return;
 		string started = SessionState.GetString(Session + "started", "");
 		bool stop = File.Exists(Path.Combine(DirectoryPath, "stop"));
-		if (!stop && !string.IsNullOrEmpty(started)) stop = DateTime.UtcNow - DateTime.Parse(started) > TimeSpan.FromSeconds(180);
+		if (!stop && !string.IsNullOrEmpty(started))
+			stop = DateTime.UtcNow - DateTime.Parse(started, null, System.Globalization.DateTimeStyles.RoundtripKind) > TimeSpan.FromSeconds(180);
 		if (!stop) return;
 		if (EditorApplication.isPlaying || EditorApplication.isPlayingOrWillChangePlaymode) { EditorApplication.isPlaying = false; return; }
 		if (EditorApplication.isCompiling || EditorApplication.isUpdating) return;

@@ -1,0 +1,256 @@
+{
+  "dateUtc": "2026-12-06",
+  "platform": "windows",
+  "architecture": "x64",
+  "packageSource": [
+    {
+      "file": "Editor/ConsoleLogCopyTool.cs",
+      "sha256": "22d9342d198b9beba96cba853ec9f73ae7072cfd4866cce82c8497af0c8cea63"
+    },
+    {
+      "file": "Editor/ProfilerSnapshot.cs",
+      "sha256": "8ccc67081d07f6d61574a2a3a5b6fe96a558eb84dc58bbc0a62b54b97683a36c"
+    },
+    {
+      "file": "Editor/TestRunnerIntegration/TestRunnerAdapter.cs",
+      "sha256": "e279f15441720f03758ee2cc2288208707e161cfcda9faf5fd4676c5593c9295"
+    }
+  ],
+  "profiles": [
+    {
+      "editorVersion": "2021.3.45f2",
+      "editorRevision": "88f88f591b2e",
+      "testFrameworkVersion": "1.4.6",
+      "editorRuntime": "mscorlib",
+      "checksPassed": 18,
+      "listenerOwnershipVerified": true,
+      "playModeProgress": {
+        "bridgePhases": [
+          "discovering",
+          "running",
+          "heartbeat",
+          "test_started",
+          "heartbeat",
+          "heartbeat",
+          "heartbeat",
+          "heartbeat",
+          "test_finished",
+          "finished"
+        ],
+        "clientUpdateCount": 8
+      },
+      "failureStackVerified": true,
+      "normalEditorExit": true,
+      "exitCode": 0,
+      "remainingOwnedEditorProcesses": 0,
+      "rawOwnerTokenValues": 0,
+      "cases": [
+        {
+          "check": "list-without-execution",
+          "status": "listed"
+        },
+        {
+          "check": "literal-metacharacter-name",
+          "status": "completed"
+        },
+        {
+          "check": "and-namespace-descendants",
+          "status": "completed"
+        },
+        {
+          "check": "cartesian-scope-refused",
+          "status": "error",
+          "errorCode": "test_selection_ambiguous"
+        },
+        {
+          "check": "failure-stack",
+          "status": "failed",
+          "errorCode": "test_runner_failed"
+        },
+        {
+          "check": "skipped-mapping",
+          "status": "completed"
+        },
+        {
+          "check": "inconclusive-mapping",
+          "status": "completed"
+        },
+        {
+          "check": "oversize-explicit-error",
+          "status": "error",
+          "errorCode": "result_too_large"
+        },
+        {
+          "check": "play-list-without-execution",
+          "status": "listed"
+        },
+        {
+          "check": "play-reload-and-heartbeat",
+          "status": "completed"
+        },
+        {
+          "check": "mismatched-owner-refused",
+          "status": "error",
+          "errorCode": "test_job_owner_mismatch",
+          "workStopped": false
+        },
+        {
+          "check": "mismatched-owner-refused",
+          "status": "error",
+          "errorCode": "test_job_owner_mismatch",
+          "workStopped": false
+        },
+        {
+          "check": "mismatched-owner-refused",
+          "status": "error",
+          "errorCode": "test_job_owner_mismatch",
+          "workStopped": false
+        },
+        {
+          "check": "owned-native-cancellation",
+          "status": "cancelled",
+          "errorCode": "cancelled"
+        },
+        {
+          "check": "native-cancellation-confirmed",
+          "status": "cancelled",
+          "errorCode": "cancelled",
+          "workStopped": true
+        },
+        {
+          "check": "next-run-after-confirmed-cancellation",
+          "status": "completed"
+        },
+        {
+          "check": "native-deadline-confirmed-after-execution-start",
+          "status": "timed_out",
+          "errorCode": "test_job_timed_out",
+          "workStopped": true
+        },
+        {
+          "check": "next-run-after-confirmed-timeout",
+          "status": "completed"
+        }
+      ]
+    },
+    {
+      "editorVersion": "6000.3.9f1",
+      "editorRevision": "7a9955a4f2fa",
+      "testFrameworkVersion": "1.6.0",
+      "editorRuntime": "mscorlib",
+      "checksPassed": 18,
+      "listenerOwnershipVerified": true,
+      "playModeProgress": {
+        "bridgePhases": [
+          "discovering",
+          "running",
+          "heartbeat",
+          "heartbeat",
+          "started",
+          "test_started",
+          "heartbeat",
+          "heartbeat",
+          "heartbeat",
+          "heartbeat",
+          "test_finished",
+          "heartbeat",
+          "finished"
+        ],
+        "clientUpdateCount": 8
+      },
+      "failureStackVerified": true,
+      "normalEditorExit": true,
+      "exitCode": 0,
+      "remainingOwnedEditorProcesses": 0,
+      "rawOwnerTokenValues": 0,
+      "cases": [
+        {
+          "check": "list-without-execution",
+          "status": "listed"
+        },
+        {
+          "check": "literal-metacharacter-name",
+          "status": "completed"
+        },
+        {
+          "check": "and-namespace-descendants",
+          "status": "completed"
+        },
+        {
+          "check": "cartesian-scope-refused",
+          "status": "error",
+          "errorCode": "test_selection_ambiguous"
+        },
+        {
+          "check": "failure-stack",
+          "status": "failed",
+          "errorCode": "test_runner_failed"
+        },
+        {
+          "check": "skipped-mapping",
+          "status": "completed"
+        },
+        {
+          "check": "inconclusive-mapping",
+          "status": "completed"
+        },
+        {
+          "check": "oversize-explicit-error",
+          "status": "error",
+          "errorCode": "result_too_large"
+        },
+        {
+          "check": "play-list-without-execution",
+          "status": "listed"
+        },
+        {
+          "check": "play-reload-and-heartbeat",
+          "status": "completed"
+        },
+        {
+          "check": "mismatched-owner-refused",
+          "status": "error",
+          "errorCode": "test_job_owner_mismatch",
+          "workStopped": false
+        },
+        {
+          "check": "mismatched-owner-refused",
+          "status": "error",
+          "errorCode": "test_job_owner_mismatch",
+          "workStopped": false
+        },
+        {
+          "check": "mismatched-owner-refused",
+          "status": "error",
+          "errorCode": "test_job_owner_mismatch",
+          "workStopped": false
+        },
+        {
+          "check": "owned-native-cancellation",
+          "status": "cancelled",
+          "errorCode": "cancelled"
+        },
+        {
+          "check": "native-cancellation-confirmed",
+          "status": "cancelled",
+          "errorCode": "cancelled",
+          "workStopped": true
+        },
+        {
+          "check": "next-run-after-confirmed-cancellation",
+          "status": "completed"
+        },
+        {
+          "check": "native-deadline-confirmed-after-execution-start",
+          "status": "timed_out",
+          "errorCode": "test_job_timed_out",
+          "workStopped": true
+        },
+        {
+          "check": "next-run-after-confirmed-timeout",
+          "status": "completed"
+        }
+      ]
+    }
+  ]
+}

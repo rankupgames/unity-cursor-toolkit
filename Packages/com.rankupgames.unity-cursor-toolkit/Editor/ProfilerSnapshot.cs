@@ -523,9 +523,11 @@ namespace UnityCursorToolkit
 			{
 				cpuFrameTimeMs = timing.cpuFrameTime,
 				gpuFrameTimeMs = timing.gpuFrameTime,
+#if UNITY_2022_1_OR_NEWER
 				cpuMainThreadFrameTimeMs = timing.cpuMainThreadFrameTime,
 				cpuRenderThreadFrameTimeMs = timing.cpuRenderThreadFrameTime,
-				cpuMainThreadPresentWaitTimeMs = timing.cpuMainThreadPresentWaitTime
+				cpuMainThreadPresentWaitTimeMs = timing.cpuMainThreadPresentWaitTime,
+#endif
 			});
 			TrimFrameTimings(capacity);
 		}
