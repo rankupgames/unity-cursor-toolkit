@@ -280,8 +280,9 @@ closed. Native codes and raw exit/signal values remain in the typed result.
 | Spawn failure | spawn_failed | Check executable permissions and environment; controlled failure test |
 | Non-specific CLI failure | operation_failed; native code and exit retained | Inspect source diagnostics; no invented native subtype |
 | Undocumented exit code | unknown_exit; native code, exit and streams retained | Inspect the pinned CLI output; recorded generic envelope with an injected unknown numeric exit protects this boundary |
-| Missing module / build failure | invalid_output for mixed captures; operation_failed for the exit 2 iOS refusal; no module-specific native code | Android and iOS absence is demonstrated in the Editor log/inventory, not a CLI module preflight; specific classification pending |
-| Multiple installations match the declared Editor | ambiguous_editor; test adapter preflight | Correct the duplicate rows in `unity editors -i`. The test fixture verifies that the adapter does not start a test run. |
+| Build support module missing | missing_module from Toolkit build preflight | Install the named module for the declared Editor version. The preflight checks the exact installation and stops before launching it. |
+| Build failure | invalid_output for mixed captures; operation_failed for the native target refusal | Inspect the build log. Additional native build failure classification is pending. |
+| Multiple installations match the declared Editor | ambiguous_editor from build and test preflight | Correct the duplicate rows in `unity editors -i` before retrying. |
 | Authentication failure | Capture and specific classification pending | A generic COMMAND_FAILED does not identify an authentication error. |
 
 Streams are bounded to 1,048,576 characters each. Windows cancellation invokes

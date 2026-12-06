@@ -1,11 +1,12 @@
 import { spawn, execFile } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
+import { readUnityProjectVersion } from './unityEditorLauncher';
 
 export const UNITY_CLI_EXPECTED_VERSION = '1.0.0-beta.12';
 
 export type UnityCliErrorCode = 'cli_not_found' | 'unsupported_binary' | 'version_mismatch'
-	| 'invalid_arguments' | 'tests_failed' | 'timed_out' | 'cancelled' | 'missing_editor' | 'project_locked'
+	| 'invalid_arguments' | 'invalid_project' | 'tests_failed' | 'timed_out' | 'cancelled' | 'missing_editor' | 'ambiguous_editor' | 'missing_module' | 'project_locked'
 	| 'compile_failed' | 'operation_failed' | 'unknown_exit' | 'invalid_output' | 'policy_refused' | 'spawn_failed' | 'cleanup_failed';
 
 export interface UnityCliError {
@@ -14,6 +15,7 @@ export interface UnityCliError {
 	recovery: string;
 	nativeCode?: string;
 	editorVersion?: string;
+	moduleId?: string;
 	expectedVersion?: string;
 	foundVersion?: string;
 	outputExcerpt?: string;
@@ -37,6 +39,22 @@ export interface UnityCliInvocationOptions {
 	signal?: AbortSignal;
 	cwd?: string;
 	readOnly?: boolean;
+}
+
+const BUILD_SUPPORT_MODULES = {
+	Android: 'android',
+	iOS: 'ios',
+	WebGL: 'webgl',
+	tvOS: 'appletv',
+	VisionOS: 'visionos',
+	WSAPlayer: 'universal-windows-platform'
+} as const;
+
+export interface UnityCliBuildRequest {
+	projectPath: string;
+	target: keyof typeof BUILD_SUPPORT_MODULES;
+	outputPath: string;
+	executeMethod?: string;
 }
 
 const OUTPUT_LIMIT = 1024 * 1024;
@@ -165,6 +183,90 @@ export class UnityCliAdapter {
 			} };
 		}
 		return { ...result, data: { version, expectedVersion: UNITY_CLI_EXPECTED_VERSION } };
+	}
+
+	public async build(request: UnityCliBuildRequest, options: UnityCliInvocationOptions): Promise<UnityCliResult> {
+		if (options.readOnly !== false) {
+			return failure('policy_refused', 'Read-only CLI policy refused the build.', 'Start the build from an approved writable invocation.');
+		}
+		if (options.signal?.aborted) {
+			return failure('cancelled', 'Unity CLI build was cancelled before preflight.', 'Retry the build when ready.');
+		}
+		const moduleId = request && BUILD_SUPPORT_MODULES[request.target];
+		if (typeof moduleId !== 'string' || typeof request.projectPath !== 'string' || typeof request.outputPath !== 'string'
+			|| !path.isAbsolute(request.projectPath) || !path.isAbsolute(request.outputPath)
+			|| request.projectPath.includes('\0') || request.outputPath.includes('\0')
+			|| (request.executeMethod !== undefined && (typeof request.executeMethod !== 'string' || !request.executeMethod.trim()
+				|| request.executeMethod.startsWith('-') || request.executeMethod.includes('\0')))) {
+			return failure('invalid_arguments', 'The CLI build request is invalid.', 'Set a supported build target, absolute project and output paths, and an optional C# method name.');
+		}
+		if (!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs <= 0 || options.timeoutMs > 2_147_483_647) {
+			return failure('invalid_arguments', 'A positive bounded CLI deadline is required.', 'Provide timeoutMs for this build.');
+		}
+		const deadline = Date.now() + options.timeoutMs;
+		const invoke = async (command: string, args: readonly string[]): Promise<UnityCliResult> => {
+			const timeoutMs = deadline - Date.now();
+			if (timeoutMs <= 0) {
+				return failure('timed_out', 'The Unity CLI build deadline expired during preflight.', 'Retry with enough time to check the Editor and its modules.');
+			}
+			return this.invoke(command, args, { ...options, timeoutMs });
+		};
+		const editorVersion = readUnityProjectVersion(request.projectPath);
+		if (!editorVersion) {
+			return failure('invalid_project', 'The Unity project has no valid Editor version.', 'Check ProjectSettings/ProjectVersion.txt before building.');
+		}
+		const version = await this.probe(options);
+		if (!version.ok) { return version; }
+
+		const installed = await invoke('editors', ['-i']);
+		if (!installed.ok) { return installed; }
+		if (!Array.isArray(installed.data)) {
+			return failure('invalid_output', 'The CLI did not return an installed Editor list.', 'Check the pinned CLI Editor inventory.', installed);
+		}
+		const editors = installed.data.filter(editor => editor?.version === editorVersion);
+		if (editors.length > 1) {
+			const result = failure('ambiguous_editor', 'Multiple Editor installations match Unity ' + editorVersion + '.', 'Correct the duplicate entries in unity editors -i before building.', installed);
+			result.error.editorVersion = editorVersion;
+			return result;
+		}
+		const editorPath = editors[0]?.location;
+		if (typeof editorPath !== 'string' || !path.isAbsolute(editorPath) || editorPath.includes('\0')) {
+			const result = failure('missing_editor', 'The exact Editor for Unity ' + editorVersion + ' is unavailable.', 'Install or repair Unity ' + editorVersion + ' before building.', installed);
+			result.error.editorVersion = editorVersion;
+			return result;
+		}
+
+		let editorFile: fs.Stats | undefined;
+		try { editorFile = fs.statSync(editorPath, { throwIfNoEntry: false }); } catch {
+			return failure('invalid_output', 'The selected Editor executable could not be inspected.', 'Check access to the exact installed Editor before retrying.', installed);
+		}
+		if (!editorFile?.isFile()) {
+			const result = failure('missing_editor', 'The exact Editor executable for Unity ' + editorVersion + ' is missing.', 'Repair Unity ' + editorVersion + ' before building.', installed);
+			result.error.editorVersion = editorVersion;
+			return result;
+		}
+
+		const inventory = await invoke('editors', ['module', 'list', editorVersion]);
+		if (!inventory.ok) { return inventory; }
+		const modules = Array.isArray(inventory.data) ? inventory.data.filter(module => module?.id === moduleId) : [];
+		const module = modules[0];
+		if (modules.length !== 1 || typeof module.name !== 'string' || !module.name.trim()
+			|| (module.status !== 'Installed' && module.status !== 'Available')) {
+			return failure('invalid_output', 'The CLI did not verify the module ' + moduleId + ' for Unity ' + editorVersion + '.', 'Check the selected Editor module inventory.', inventory);
+		}
+		if (module.status === 'Available') {
+			const moduleDescription = module.name + ' for Unity ' + editorVersion;
+			const result = failure('missing_module', moduleDescription + ' is missing.', 'Install ' + moduleDescription + ' in Unity Hub before building.', inventory);
+			result.error.editorVersion = editorVersion;
+			result.error.moduleId = moduleId;
+			return result;
+		}
+		if (readUnityProjectVersion(request.projectPath) !== editorVersion) {
+			return failure('invalid_project', 'The project Editor version changed during the build preflight.', 'Review ProjectSettings/ProjectVersion.txt and retry.');
+		}
+		const args = [request.projectPath, '--target', request.target, '--editor-path', editorPath, '--output-path', request.outputPath];
+		if (request.executeMethod) { args.push('--execute-method', request.executeMethod); }
+		return invoke('build', args);
 	}
 
 	public async invoke(command: string, args: readonly string[], options: UnityCliInvocationOptions): Promise<UnityCliResult> {
