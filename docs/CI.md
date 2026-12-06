@@ -5,13 +5,21 @@ to main and Version-* branches. The weekly build runs on Friday at 11:00 UTC.
 The Extension Build workflow versions its packages as `0.8.<run number>`.
 New runs advance the version even across date changes. A rerun keeps the same
 version, so use a new run to build a new version.
-The release-approval environment controls publication to Open VSX and VS Code
-Marketplace. Open VSX uses the `OVSX_PAT` secret. VS Code Marketplace uses
+The release-approval environment controls publication to GitHub Releases,
+Open VSX, and VS Code Marketplace. Open VSX uses the `OVSX_PAT` secret. VS Code Marketplace uses
 Trusted Publishing policies for `ci.yml` and `release.yml` in the
 `release-approval` environment. Check each publishing job for its result.
 
-The tag release workflow builds both VSIX files and attaches them to the GitHub
-release. The release notes link to the UPM package in the tagged source.
+Approved main builds attach both CI-built VSIX files and the latest stable
+[Uplink SDK UPM archive](https://github.com/rankupgames/uplink-upm/releases/latest)
+to the GitHub release. The job verifies the archive's hash and package identity.
+Retries reuse the Uplink version already attached to the release. The optional
+Uplink archive requires Unity 6000.0 or later.
+The release tag includes the UPM manifests stamped and checked in that build.
+The UPM version retains its major and minor numbers and uses the build run
+number as its patch. The release notes give the tagged UPM install URL.
+The separate tag workflow also attaches Uplink. Before pushing a manual tag,
+update both Toolkit UPM manifests so their patch numbers match the tag's patch.
 
 The Unity-Unterm vendor workflow verifies source provenance on pull requests.
 Dispatch it with run_native enabled for the licensed macOS and Windows checks.

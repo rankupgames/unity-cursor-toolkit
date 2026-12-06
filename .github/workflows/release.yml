@@ -33,13 +33,19 @@ jobs:
         id: version
         run: |
           TAG="${GITHUB_REF#refs/tags/v}"
+          [[ "$TAG" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
           echo "version=${TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Read UPM version
         id: upm
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           UPM_PKG="../Packages/com.rankupgames.unity-cursor-toolkit/package.json"
+          cmp "$UPM_PKG" "../CursorUnityTool/${UPM_PKG#../}"
           UPM_VERSION=$(node -e "console.log(require('${UPM_PKG}').version)")
+          [[ "$UPM_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          test "${UPM_VERSION##*.}" = "${VERSION##*.}"
           echo "upm_version=${UPM_VERSION}" >> "$GITHUB_OUTPUT"
           echo "UPM package version: ${UPM_VERSION}"
 
@@ -87,6 +93,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
       - uses: actions/download-artifact@v8
         with:
           name: vscode-release-${{ needs.build.outputs.version }}
@@ -112,6 +122,7 @@ jobs:
           fi
           VSCODE_VSIX=${VSCODE_VSIX_FILES[0]}
           OPENVSX_VSIX=${OPENVSX_VSIX_FILES[0]}
+          UPLINK_UPM=$(bash .github/scripts/download-uplink-upm.sh dist/uplink)
           COMMIT_SHORT=$(echo "${{ github.sha }}" | cut -c1-8)
           REPO="${{ github.repository }}"
 
@@ -128,21 +139,21 @@ jobs:
           Download the \`.vsix\` below or install from the marketplace.
 
           ### Unity Package (UPM)
-          \`\`\`
-          openupm add com.rankupgames.unity-cursor-toolkit
-          \`\`\`
-          Or add via git URL in Unity Package Manager:
+          Add via Git URL in Unity Package Manager:
           \`\`\`
           https://github.com/${REPO}.git?path=Packages/com.rankupgames.unity-cursor-toolkit#v${VERSION}
           \`\`\`
+
+          Install the optional Uplink SDK archive using Add package from tarball in Unity 6000.0 or newer.
           EOFNOTES
 
-          gh release create "v${VERSION}" \
+          gh release create "v${VERSION}" --verify-tag \
             --repo "${REPO}" \
             --title "Unity Cursor Toolkit v${VERSION}" \
             --notes-file "$RUNNER_TEMP/release-notes.md" \
             "${VSCODE_VSIX}" \
-            "${OPENVSX_VSIX}"
+            "${OPENVSX_VSIX}" \
+            "${UPLINK_UPM}"
           echo "| GitHub Release | \`v${VERSION}\` created |" >> "$GITHUB_STEP_SUMMARY"
 
   publish-openvsx:
