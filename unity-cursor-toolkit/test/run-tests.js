@@ -965,6 +965,7 @@ async function testUnityEditorLauncher() {
 		const pid = 12345;
 		const cases = [
 			{ name: 'reused Editor', owns: false, calls: [], result: false },
+			{ name: 'attached legacy Editor', legacy: true, calls: ['project_info'], error: 'bridge-unavailable' },
 			{ name: 'different Editor PID', editorPid: pid + 1, calls: ['project_info'], error: 'bridge-unavailable' },
 			{ name: 'Play Mode', isPlaying: true, calls: ['project_info', 'status'], error: 'shutdown-blocked' },
 			{ name: 'save refusal', refuseSave: true, calls: ['project_info', 'status', 'saveAndQuit'], error: 'shutdown-blocked' },
@@ -991,7 +992,7 @@ async function testUnityEditorLauncher() {
 						const action = request.args.action ?? request.toolName;
 						calls.push(action);
 						const result = {
-							project_info: { projectPath, unityVersion: version, editorPid: fixture.editorPid ?? pid },
+							project_info: { projectPath, unityVersion: version, editorPid: fixture.legacy ? undefined : fixture.editorPid ?? pid },
 							status: { success: true, isPlaying: fixture.isPlaying ?? false, isCompiling: false, isUpdating: false, prefabStageOpen: false, hasUntitledDirtyScene: false },
 							saveAndQuit: { success: !fixture.refuseSave, quitScheduled: !fixture.refuseSave }
 						}[action];

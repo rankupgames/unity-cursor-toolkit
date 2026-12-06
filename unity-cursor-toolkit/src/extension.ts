@@ -41,7 +41,7 @@ let commandSender: CommandSender;
 let moduleLoader: ModuleLoader;
 let statusBar: StatusBarController;
 let pendingEditorLaunch: Promise<UnityEditorLaunchResult> | undefined;
-let ownedEditor: { launch: UnityEditorLaunchResult; version: string; startupDeadline: number; port?: number } | undefined;
+let ownedEditor: { launch: UnityEditorLaunchResult; version: string; startupDeadline?: number; port?: number } | undefined;
 let ownedEditorStop: Promise<boolean> | undefined;
 let pendingConnectionAttempt: Promise<void> | undefined;
 let pendingConnectionGeneration: number | undefined;
@@ -427,8 +427,9 @@ async function connectToLinkedUnityProjectOnce(projectPath: string, generation: 
 		// Older packages can attach. Shutdown still requires a PID on the shutdown socket.
 		if (matchesUnityProjectInfo(projectPath, expectedVersion, response, expectedPid, { allowMissingPid: true })) {
 			const projectInfo = typeof response?.result === 'string' ? JSON.parse(response.result) : response?.result;
-			if (session != null && session === ownedEditor && expectedPid != null && projectInfo.editorPid === expectedPid) {
-				session.port = port;
+			if (session != null && session === ownedEditor && expectedPid != null) {
+				session.startupDeadline = undefined;
+				if (projectInfo.editorPid === expectedPid) session.port = port;
 			}
 			connection.acceptProjectInfo(projectInfo, projectPath);
 			return port;
@@ -453,7 +454,7 @@ async function disconnectOwnedEditor(): Promise<boolean> {
 			const ports = session.port == null ? configuredPorts : [session.port, ...configuredPorts.filter(port => port !== session.port)];
 			const stopped = await stopOwnedUnityEditor(session.launch, session.version, {
 				ports,
-				startupDeadline: session.port == null ? session.startupDeadline : undefined
+				startupDeadline: session.startupDeadline
 			});
 			if (ownedEditor === session) ownedEditor = undefined;
 			if (stopped) void vscode.window.showInformationMessage('Toolkit-owned Unity Editor saved and exited normally.');
