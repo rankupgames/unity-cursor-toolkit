@@ -936,6 +936,186 @@ async function testUnityEditorLauncher() {
 		readUnityEditorLaunchFailure,
 		matchesUnityProjectInfo
 	} = require(path.join(outDir, 'core', 'unityEditorLauncher'));
+	const { shouldStopEditorAfterPanelClose, stopOwnedUnityEditor } = require(path.join(outDir, 'core', 'ownedUnityEditor'));
+
+	test('closing a viewport preserves a reused Editor connection and cancels a pending viewport launch', () => {
+		const projectPath = '/workspace/UnityProject';
+		const owned = { projectPath, sessionOwned: true };
+		assert.strictEqual(shouldStopEditorAfterPanelClose(undefined, projectPath, false), false);
+		assert.strictEqual(shouldStopEditorAfterPanelClose({ ...owned, sessionOwned: false }, projectPath, false), false);
+		assert.strictEqual(shouldStopEditorAfterPanelClose(undefined, projectPath, true), true);
+		assert.strictEqual(shouldStopEditorAfterPanelClose(owned, projectPath, false), true);
+		assert.strictEqual(shouldStopEditorAfterPanelClose(owned, '/workspace/OtherProject', false), false);
+	});
+
+	test('legacy launch attachment preserves the handshake without granting shutdown identity', () => {
+		const projectPath = '/workspace/UnityProject';
+		const unityVersion = '6000.3.9f1';
+		const desiredPid = 12345;
+		const legacy = { result: { projectPath, unityVersion } };
+		const differentEditor = { result: { projectPath, unityVersion, editorPid: desiredPid + 1 } };
+		assert.strictEqual(matchesUnityProjectInfo(projectPath, unityVersion, legacy, desiredPid, { allowMissingPid: true }), true);
+		assert.strictEqual(matchesUnityProjectInfo(projectPath, unityVersion, legacy, desiredPid), false);
+		assert.strictEqual(matchesUnityProjectInfo(projectPath, unityVersion, differentEditor, desiredPid, { allowMissingPid: true }), false);
+	});
+
+	await testAsync('owned Editor shutdown requires exact bridge identity, safe save, and normal process exit', async () => {
+		const projectPath = path.join(os.tmpdir(), 'owned-editor-fixture');
+		const version = '6000.3.9f1';
+		const pid = 12345;
+		const cases = [
+			{ name: 'reused Editor', owns: false, calls: [], result: false },
+			{ name: 'attached legacy Editor', legacy: true, calls: ['project_info'], error: 'bridge-unavailable' },
+			{ name: 'different Editor PID', editorPid: pid + 1, calls: ['project_info'], error: 'bridge-unavailable' },
+			{ name: 'Play Mode', isPlaying: true, calls: ['project_info', 'status'], error: 'shutdown-blocked' },
+			{ name: 'save refusal', refuseSave: true, calls: ['project_info', 'status', 'saveAndQuit'], error: 'shutdown-blocked' },
+			{ name: 'abnormal exit', exitCode: 1, calls: ['project_info', 'status', 'saveAndQuit'], error: 'exit-unconfirmed' },
+			{ name: 'relocated bridge', relocated: true, calls: ['project_info', 'status', 'saveAndQuit'], result: true },
+			{ name: 'normal exit', calls: ['project_info', 'status', 'saveAndQuit'], result: true }
+		];
+		for (const fixture of cases) {
+			const calls = [];
+			let exitEditor;
+			const exit = new Promise(resolve => { exitEditor = resolve; });
+			const server = net.createServer(socket => {
+				let buffer = '';
+				socket.on('data', data => {
+					buffer += data.toString();
+					let newline;
+					while ((newline = buffer.indexOf('\n')) >= 0) {
+						const request = JSON.parse(buffer.slice(0, newline));
+						buffer = buffer.slice(newline + 1);
+						if (request.command === 'ping') {
+							socket.write('{"command":"pong"}\n');
+							continue;
+						}
+						const action = request.args.action ?? request.toolName;
+						calls.push(action);
+						const result = {
+							project_info: { projectPath, unityVersion: version, editorPid: fixture.legacy ? undefined : fixture.editorPid ?? pid },
+							status: { success: true, isPlaying: fixture.isPlaying ?? false, isCompiling: false, isUpdating: false, prefabStageOpen: false, hasUntitledDirtyScene: false },
+							saveAndQuit: { success: !fixture.refuseSave, quitScheduled: !fixture.refuseSave }
+						}[action];
+						socket.write(JSON.stringify({ command: 'mcpToolResult', _requestId: request._requestId, result }) + '\n');
+						if (action === 'saveAndQuit' && !fixture.refuseSave) exitEditor({ code: fixture.exitCode ?? 0, signal: null });
+					}
+				});
+			});
+			const port = await listenOnLocalhost(server);
+			try {
+				const ports = fixture.relocated ? [await getUnusedPort(), port] : [port];
+				const stop = stopOwnedUnityEditor({ projectPath, pid, sessionOwned: fixture.owns ?? true, exit }, version, { ports });
+				if (fixture.error) await assert.rejects(stop, { code: fixture.error }, fixture.name);
+				else assert.strictEqual(await stop, fixture.result, fixture.name);
+				assert.deepStrictEqual(calls, fixture.calls, fixture.name);
+			} finally {
+				await closeServer(server);
+			}
+		}
+	});
+
+	await testAsync('Editor viewports show a first frame, stop a timed-out stream, and tear down before owned Editor shutdown', async () => {
+		const { mock } = require('node:test');
+		const originalTreeItem = vscode.TreeItem;
+		const originalColumn = vscode.ViewColumn;
+		const originalTreeView = vscode.window.createTreeView;
+		const originalWebview = vscode.window.createWebviewPanel;
+		const originalExecute = vscode.commands.executeCommand;
+		const commands = new Map();
+		const panels = [];
+		const streamOperations = [];
+		const started = createDeferred();
+		const bridgeReady = createDeferred();
+		const connectionChanged = new MockEventEmitter();
+		let module;
+		try {
+			mock.timers.enable({ apis: ['setTimeout'] });
+			vscode.TreeItem = class {};
+			vscode.ViewColumn = { Beside: 2 };
+			vscode.window.createTreeView = () => ({ dispose() {} });
+			vscode.window.createWebviewPanel = () => {
+				const closed = new MockEventEmitter();
+				const panel = {
+					statuses: [],
+					webview: {
+						postMessage: async message => {
+							panel.state = { ...message.state };
+							panel.statuses.push(panel.state.status);
+							return true;
+						},
+						onDidReceiveMessage: () => ({ dispose() {} })
+					},
+					onDidDispose: closed.event,
+					close: () => closed.fireAsync()
+				};
+				panels.push(panel);
+				return panel;
+			};
+			const { ViewportPrototypeModule } = require(path.join(outDir, 'viewport', 'index'));
+			const { ConnectionState } = require(path.join(outDir, 'core', 'types'));
+			const info = { state: ConnectionState.Disconnected, port: null };
+			vscode.commands.executeCommand = async (id, source) => {
+				assert.strictEqual(id, 'unity-cursor-toolkit.startConnection');
+				assert.strictEqual(source, 'viewport');
+				info.state = ConnectionState.Connecting;
+				connectionChanged.fire(info);
+				await bridgeReady.promise;
+				info.state = ConnectionState.Connected;
+				connectionChanged.fire(info);
+			};
+			module = new ViewportPrototypeModule(async () => streamOperations.push({ action: 'shutdown' }));
+			await module.activate({
+				registerCommand: (id, command) => commands.set(id, command),
+				registerMessageHandler() {},
+				registerStatusBarContributor() {},
+				connectionManager: {
+					info,
+					getVerifiedProjectPath: () => undefined,
+					onStateChanged: connectionChanged.event
+				},
+				commandSender: {
+					async request(_command, { toolName, args }) {
+						if (toolName === 'manage_scene') return { result: { success: true } };
+						assert.strictEqual(toolName, 'viewport_stream');
+						streamOperations.push(args);
+						if (streamOperations.filter(operation => operation.action === 'start').length === 2) started.resolve();
+						return { result: { success: true } };
+					}
+				}
+			});
+			commands.get('unity-cursor-toolkit.viewport.openSceneView')();
+			commands.get('unity-cursor-toolkit.viewport.openGameView')();
+			mock.timers.tick(0);
+			assert.strictEqual(panels[0].state.status, 'Starting or attaching to Unity Editor');
+			assert.strictEqual(streamOperations.length, 0);
+			bridgeReady.resolve();
+			await started.promise;
+			await Promise.resolve();
+			assert.ok(panels[0].statuses.includes('Verifying the Unity Editor bridge'));
+			assert.strictEqual(panels[0].state.status, 'Waiting for the first Unity frame');
+			assert.strictEqual(panels[1].state.status, 'Waiting for the first Unity frame');
+			module.handle({ sessionId: streamOperations[0].sessionId, data: '/9j/2Q==', width: 1, height: 1, sequence: 1 });
+			assert.strictEqual(panels[0].state.frame.sequence, 1);
+			mock.timers.tick(12_000);
+			assert.deepStrictEqual(streamOperations.map(operation => operation.action), ['start', 'start', 'stop']);
+			assert.strictEqual(panels[1].state.errorCode, 'first-frame-timeout');
+			assert.strictEqual(panels[0].state.errorCode, undefined);
+			await panels[1].close();
+			assert.deepStrictEqual(streamOperations.map(operation => operation.action), ['start', 'start', 'stop']);
+			await panels[0].close();
+			assert.deepStrictEqual(streamOperations.map(operation => operation.action), ['start', 'start', 'stop', 'stop', 'shutdown']);
+			assert.deepStrictEqual(streamOperations.slice(2, 4).map(operation => operation.sessionId),
+				[streamOperations[1].sessionId, streamOperations[0].sessionId]);
+		} finally {
+			await module?.deactivate();
+			mock.timers.reset();
+			vscode.TreeItem = originalTreeItem;
+			vscode.ViewColumn = originalColumn;
+			vscode.window.createTreeView = originalTreeView;
+			vscode.window.createWebviewPanel = originalWebview;
+			vscode.commands.executeCommand = originalExecute;
+		}
+	});
 
 	test('resolves macOS Unity Hub editor from ProjectVersion.txt', () => {
 		const projectPath = '/workspace/CursorUnityTool';
@@ -948,6 +1128,24 @@ async function testUnityEditorLauncher() {
 				assert.strictEqual(candidate, path.join(projectPath, 'ProjectSettings', 'ProjectVersion.txt'));
 				return 'm_EditorVersion: 6000.3.9f1\n';
 			}
+		});
+
+		assert.strictEqual(resolved, expected);
+	});
+
+	test('resolves the exact project version in a custom Windows Unity Hub install directory', () => {
+		const projectPath = 'C:\\workspace\\CursorUnityTool';
+		const appData = 'C:\\Users\\developer\\AppData\\Roaming';
+		const expected = 'D:\\Unity Editors\\6000.3.9f1\\Editor\\Unity.exe';
+		const files = new Map([
+			[path.join(projectPath, 'ProjectSettings', 'ProjectVersion.txt'), 'm_EditorVersion: 6000.3.9f1\n'],
+			[path.win32.join(appData, 'UnityHub', 'secondaryInstallPath.json'), JSON.stringify('D:\\Unity Editors')]
+		]);
+		const resolved = resolveUnityEditorPath(projectPath, {
+			platform: 'win32',
+			env: { APPDATA: appData },
+			fileExists: candidate => candidate === expected,
+			readFile: candidate => files.get(candidate)
 		});
 
 		assert.strictEqual(resolved, expected);
@@ -1702,11 +1900,11 @@ async function testUnityEditorLauncher() {
 		};
 		try {
 			const hidden = await hideUnityEditor(23462, 'win32');
-				assert.strictEqual(hidden, true);
-				assert.match(hideScript, /MainWindowHandle -eq 0/);
-				assert.match(hideScript, /IsWindowVisible/);
-				assert.ok(hideScript.indexOf('ShowWindowAsync') < hideScript.indexOf('IsWindowVisible'), 'Windows hide must verify final visibility after requesting the hide');
-				assert.match(hideScript, /exit 0/);
+			assert.strictEqual(hidden, true);
+			assert.match(hideScript, /owner != processId/);
+			assert.match(hideScript, /Inspect\(\$p\.Id, \$true\)[\s\S]*Inspect\(\$p\.Id, \$false\)/);
+			assert.match(hideScript, /\$after\[0\] -eq 0 -or \$after\[1\] -ne 0/);
+			assert.match(hideScript, /exit 0/);
 		} finally {
 			childProcess.execFile = originalExecFile;
 		}
@@ -2024,6 +2222,28 @@ async function testConnectionTcp() {
 			conn.dispose();
 		} finally {
 			await closeServer(server);
+		}
+	});
+
+	await testAsync('connect continues to the Toolkit bridge when a listener closes without pong', async () => {
+		const otherListener = net.createServer(socket => socket.once('data', () => socket.end()));
+		const toolkitBridge = net.createServer(writePongOnPing);
+		const otherPort = await listenOnLocalhost(otherListener);
+		const toolkitPort = await listenOnLocalhost(toolkitBridge);
+		const conn = new ConnectionManager([otherPort, toolkitPort]);
+		let deadline;
+		try {
+			const result = await Promise.race([
+				conn.connect(),
+				new Promise((_, reject) => {
+					deadline = setTimeout(() => reject(new Error('Bridge scan stalled after the listener closed')), 5_000);
+				})
+			]);
+			assert.strictEqual(result, toolkitPort);
+		} finally {
+			clearTimeout(deadline);
+			conn.dispose();
+			await Promise.all([closeServer(otherListener), closeServer(toolkitBridge)]);
 		}
 	});
 

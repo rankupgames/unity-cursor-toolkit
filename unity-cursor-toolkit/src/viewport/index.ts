@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import { createHash, randomBytes } from 'crypto';
 import type { IMessageHandler, IModule, ModuleContext, IStatusBarContributor, QuickAccessAction } from '../core/interfaces';
 import { ConnectionState } from '../core/types';
+import { StandaloneUnityConnection } from '../mcp/standaloneConnection';
 
 type BuiltInViewMode = 'scene' | 'game' | 'inspector' | 'packageManager';
 type ViewMode = BuiltInViewMode | `window:${string}`;
@@ -10,6 +11,10 @@ type ViewHost = 'editor' | 'player';
 type ProofStatus = 'running' | 'pass' | 'fail';
 
 const PROOF_PANEL_REOPEN_INTERVAL_MS = 5_000;
+const FIRST_EDITOR_FRAME_TIMEOUT_MS = 12_000;
+const MAX_VIEWPORT_FPS = 60;
+const MAX_VIEWPORT_QUALITY = 100;
+type ViewportErrorCode = 'editor-startup-failed' | 'stream-start-failed' | 'first-frame-timeout' | 'stream-cleanup-unconfirmed';
 
 interface ViewportInputProofStep {
 	readonly inputType: string;
@@ -75,6 +80,7 @@ interface ViewportPanelState {
 	connectionState: ConnectionState;
 	streaming: boolean;
 	status: string;
+	errorCode?: ViewportErrorCode;
 	frame?: {
 		readonly dataUri: string;
 		readonly sequence: number;
@@ -102,6 +108,8 @@ export class ViewportPrototypeModule implements IModule, IMessageHandler {
 	private readonly customPanels = new Map<ViewMode, UnityViewportPanel>();
 	private disposables: vscode.Disposable[] = [];
 	private automatedProofStarted = false;
+
+	constructor(private readonly onLastEditorPanelClosed?: () => Promise<void>) {}
 
 	public async activate(ctx: ModuleContext): Promise<void> {
 		this.ctx = ctx;
@@ -154,7 +162,6 @@ export class ViewportPrototypeModule implements IModule, IMessageHandler {
 		await this.inspectorPanel?.dispose();
 		await this.packageManagerPanel?.dispose();
 		const customPanels = Array.from(this.customPanels.values());
-		this.customPanels.clear();
 		for (const panel of customPanels) {
 			await panel.dispose();
 		}
@@ -175,6 +182,12 @@ export class ViewportPrototypeModule implements IModule, IMessageHandler {
 		this.forEachPanel((panel) => {
 			void panel.handleViewportFrame(frame);
 		});
+	}
+
+	public async stopEditorStreams(): Promise<void> {
+		const pending: Promise<void>[] = [];
+		this.forEachPanel(panel => pending.push(panel.stopEditorStream()));
+		await Promise.all(pending);
 	}
 
 	private openSceneView(): void {
@@ -221,8 +234,11 @@ export class ViewportPrototypeModule implements IModule, IMessageHandler {
 		const ctx = this.requireContext();
 		let panel = this.getPanel(mode, host);
 		if (panel == null) {
-			panel = new UnityViewportPanel(ctx, mode, host, () => {
-				this.clearPanel(mode, host);
+			panel = new UnityViewportPanel(ctx, mode, host, () => this.clearPanel(mode, host), async () => {
+				if (host === 'editor' && !this.scenePanel && !this.gamePanel && !this.inspectorPanel &&
+					!this.packageManagerPanel && this.customPanels.size === 0) {
+					await this.onLastEditorPanelClosed?.();
+				}
 			});
 			this.setPanel(mode, host, panel);
 		}
@@ -517,8 +533,12 @@ class HierarchyItem extends vscode.TreeItem {
 class UnityViewportPanel {
 	private panel: vscode.WebviewPanel | undefined;
 	private sessionId: string | undefined;
+	private streamGeneration = 0;
 	private healthTimer: ReturnType<typeof setTimeout> | undefined;
+	private editorBridge: { port: number; projectPath: string } | undefined;
+	private disconnectedStreamCleanup: Promise<void> | undefined;
 	private pendingStartStream: Promise<void> | undefined;
+	private connectingToEditor = false;
 	private autoStartRequested = false;
 	private inputProof: ViewportInputProof | undefined;
 	private disposed = false;
@@ -529,7 +549,8 @@ class UnityViewportPanel {
 		private readonly ctx: ModuleContext,
 		private readonly mode: ViewMode,
 		private readonly host: ViewHost,
-		private readonly onDispose: () => void
+		private readonly onDispose: () => void,
+		private readonly afterDispose?: () => Promise<void>
 	) {
 		this.state = createInitialPanelState(mode, host, ctx.connectionManager.info.state);
 	}
@@ -563,9 +584,7 @@ class UnityViewportPanel {
 		);
 		this.panel.webview.html = this.getHtml(this.panel.webview);
 		this.disposables.push(
-			this.panel.onDidDispose(() => {
-				void this.dispose();
-			}),
+			this.panel.onDidDispose(() => this.dispose()),
 			this.panel.webview.onDidReceiveMessage((message: ViewportWebviewMessage) => {
 				this.handleWebviewMessage(message).catch((error: unknown) => {
 					this.setStatus(`Viewport action failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -596,6 +615,14 @@ class UnityViewportPanel {
 		if (this.sessionId != null) {
 			await this.stopStream();
 		}
+		await this.disconnectedStreamCleanup;
+		await this.afterDispose?.();
+	}
+
+	public async stopEditorStream(): Promise<void> {
+		if (this.host !== 'editor') return;
+		if (this.sessionId != null || this.pendingStartStream != null) await this.stopStream();
+		await this.disconnectedStreamCleanup;
 	}
 
 	public async handleViewportFrame(payload: ViewportFramePayload): Promise<void> {
@@ -610,6 +637,8 @@ class UnityViewportPanel {
 			const dataUri = typeof payload.data === 'string'
 				? normalizeFrameDataUri(payload.data)
 				: `data:image/jpeg;base64,${(await fs.readFile(payload.path as string)).toString('base64')}`;
+			if (this.disposed || payload.sessionId !== this.sessionId) return;
+			this.clearHealthTimer();
 			this.state.frame = {
 				dataUri,
 					sequence: toNumber(payload.sequence, 0),
@@ -628,14 +657,28 @@ class UnityViewportPanel {
 	public handleConnectionState(state: ConnectionState): void {
 		this.state.connectionState = state;
 		if (state !== ConnectionState.Connected) {
+			const sessionId = this.sessionId;
+			const editorBridge = this.editorBridge;
+			if (sessionId != null) this.streamGeneration++;
 			this.sessionId = undefined;
+			this.editorBridge = undefined;
 			this.state.streaming = false;
+			this.state.frame = undefined;
 			this.clearHealthTimer();
-			this.setStatus(disconnectedStatus(this.host));
+			if (this.connectingToEditor && sessionId == null) {
+				this.postState();
+			} else {
+				this.setStatus(disconnectedStatus(this.host));
+			}
+			if (sessionId != null && editorBridge != null) {
+				this.disconnectedStreamCleanup = this.stopDisconnectedEditorStream(sessionId, editorBridge);
+			}
 			return;
 		}
 
-		if (this.state.frame == null && this.state.streaming === false) {
+		if (this.connectingToEditor && this.sessionId == null) {
+			this.setStatus('Verifying the Unity Editor bridge');
+		} else if (this.state.frame == null && this.state.streaming === false) {
 			this.setStatus(connectedStatus(this.mode, this.host));
 		} else {
 			this.postState();
@@ -651,6 +694,7 @@ class UnityViewportPanel {
 			connectionState: this.state.connectionState,
 			streaming: this.state.streaming,
 			status: this.state.status,
+			errorCode: this.state.errorCode ?? null,
 			sessionId: this.sessionId ?? null,
 			inputProof: this.inputProof ?? null,
 			frame: frame == null ? null : {
@@ -776,7 +820,14 @@ class UnityViewportPanel {
 			return;
 		}
 
-		const pendingStart = this.startStreamCore();
+		const pendingStart = this.startStreamCore().catch(async (error: unknown) => {
+			if (this.disposed) return;
+			if (this.sessionId != null) {
+				await this.stopStream('stream-start-failed', error instanceof Error ? error.message : String(error));
+			} else {
+				this.setStatus(error instanceof Error ? error.message : String(error), 'editor-startup-failed');
+			}
+		});
 		this.pendingStartStream = pendingStart;
 		try {
 			await pendingStart;
@@ -792,12 +843,18 @@ class UnityViewportPanel {
 			return;
 		}
 
-		if (await this.ensureUnityConnected() === false || this.disposed) {
+		const generation = this.streamGeneration;
+		if (await this.ensureUnityConnected() === false || this.disposed || generation !== this.streamGeneration) {
 			return;
 		}
 
 		const sessionId = `${this.host}_${safeSessionSegment(this.mode)}_view_${randomBytes(16).toString('hex')}`;
 		this.sessionId = sessionId;
+		if (this.host === 'editor') {
+			const port = this.ctx.connectionManager.info.port;
+			const projectPath = this.ctx.connectionManager.getVerifiedProjectPath();
+			if (port != null && projectPath != null) this.editorBridge = { port, projectPath };
+		}
 		this.state.streaming = true;
 		this.state.frame = undefined;
 		this.inputProof = undefined;
@@ -827,30 +884,53 @@ class UnityViewportPanel {
 		}
 		const parsed = parseToolJson(response?.result);
 		if (parsed == null || parsed.success === false) {
-			this.state.streaming = false;
-			this.setStatus(toolErrorMessage(parsed, 'Stream start failed'));
+			await this.stopStream('stream-start-failed', toolErrorMessage(parsed, 'Stream start failed'));
 			return;
 		}
 
-		this.setStatus(this.host === 'player' ? 'Waiting for player viewport frames' : 'Waiting for real Unity editor-window frames');
-		this.scheduleHealthCheck();
+		if (this.state.frame == null) {
+			this.setStatus(this.host === 'player' ? 'Waiting for player viewport frames' : 'Waiting for the first Unity frame');
+			this.scheduleHealthCheck(sessionId);
+		}
 	}
 
-	private async stopStream(): Promise<void> {
+	private async stopStream(errorCode?: ViewportErrorCode, status = 'Stream stopped'): Promise<void> {
+		this.streamGeneration++;
 		this.state.streaming = false;
 		this.inputProof = undefined;
 		this.clearHealthTimer();
 		const sessionId = this.sessionId;
+		const editorBridge = this.editorBridge;
 		this.sessionId = undefined;
+		this.editorBridge = undefined;
+		this.setStatus(status, errorCode);
 		if (sessionId != null && this.ctx.connectionManager.info.state === ConnectionState.Connected) {
 			// A host can add a default view on the Editor and broaden the stop selector.
-			await this.ctx.commandSender.request('mcpToolCall', {
+			const response = await this.ctx.commandSender.request('mcpToolCall', {
 				toolName: 'viewport_stream',
 				args: { action: 'stop', sessionId }
 			});
+			if (parseToolJson(response?.result)?.success !== true && editorBridge != null) {
+				await this.stopDisconnectedEditorStream(sessionId, editorBridge);
+			}
+		} else if (sessionId != null && editorBridge != null) {
+			await this.stopDisconnectedEditorStream(sessionId, editorBridge);
 		}
-		if (this.sessionId == null) {
-			this.setStatus('Stream stopped');
+	}
+
+	private async stopDisconnectedEditorStream(sessionId: string, { port, projectPath }: { port: number; projectPath: string }): Promise<void> {
+		const bridge = new StandaloneUnityConnection([port], projectPath);
+		try {
+			const response = await bridge.request('mcpToolCall', {
+				toolName: 'viewport_stream',
+				args: { action: 'stop', sessionId }
+			});
+			if (parseToolJson(response?.result)?.success !== true && !this.disposed && this.sessionId == null &&
+				this.pendingStartStream == null && this.state.errorCode == null) {
+				this.setStatus('Unity disconnected before confirming the stream stopped.', 'stream-cleanup-unconfirmed');
+			}
+		} finally {
+			bridge.dispose();
 		}
 	}
 
@@ -890,8 +970,13 @@ class UnityViewportPanel {
 			return false;
 		}
 
-		this.setStatus('Launching or attaching hidden Unity Editor');
-		await vscode.commands.executeCommand('unity-cursor-toolkit.startConnection');
+		this.setStatus('Starting or attaching to Unity Editor');
+		this.connectingToEditor = true;
+		try {
+			await vscode.commands.executeCommand('unity-cursor-toolkit.startConnection', 'viewport');
+		} finally {
+			this.connectingToEditor = false;
+		}
 		const nextState = this.ctx.connectionManager.info.state as ConnectionState;
 		this.state.connectionState = nextState;
 		if (nextState === ConnectionState.Connected) {
@@ -899,7 +984,7 @@ class UnityViewportPanel {
 			return true;
 		}
 
-		this.setStatus('Unity still disconnected. Check the Unity editor launch log from the attach notification.');
+		this.setStatus('Unity did not start or complete the bridge handshake. Check the Unity attach notification.', 'editor-startup-failed');
 		return false;
 	}
 
@@ -918,11 +1003,11 @@ class UnityViewportPanel {
 		}, 0);
 	}
 
-	private scheduleHealthCheck(): void {
+	private scheduleHealthCheck(sessionId: string): void {
 		this.clearHealthTimer();
 		this.healthTimer = setTimeout(() => {
-			void this.checkStreamHealth();
-		}, 2500);
+			void this.checkStreamHealth(sessionId);
+		}, this.host === 'editor' ? FIRST_EDITOR_FRAME_TIMEOUT_MS : 2500);
 	}
 
 	private clearHealthTimer(): void {
@@ -932,9 +1017,13 @@ class UnityViewportPanel {
 		}
 	}
 
-	private async checkStreamHealth(): Promise<void> {
+	private async checkStreamHealth(sessionId: string): Promise<void> {
 		this.healthTimer = undefined;
-		if (this.state.frame != null || this.ctx.connectionManager.info.state !== ConnectionState.Connected) {
+		if (this.sessionId !== sessionId || this.state.frame != null || this.ctx.connectionManager.info.state !== ConnectionState.Connected) {
+			return;
+		}
+		if (this.host === 'editor') {
+			await this.stopStream('first-frame-timeout', `Unity did not deliver a ${this.title} frame within ${FIRST_EDITOR_FRAME_TIMEOUT_MS / 1000}s.`);
 			return;
 		}
 
@@ -1007,10 +1096,10 @@ class UnityViewportPanel {
 				this.state.options = { ...options, aspect: typeof value === 'string' ? value : options.aspect };
 				break;
 			case 'fps':
-				this.state.options = { ...options, fps: Math.max(1, Math.min(60, toNumber(value, options.fps))) };
+				this.state.options = { ...options, fps: Math.max(1, Math.min(MAX_VIEWPORT_FPS, toNumber(value, options.fps))) };
 				break;
 			case 'quality':
-				this.state.options = { ...options, quality: Math.max(1, Math.min(100, toNumber(value, options.quality))) };
+				this.state.options = { ...options, quality: Math.max(1, Math.min(MAX_VIEWPORT_QUALITY, toNumber(value, options.quality))) };
 				break;
 			case 'gizmos':
 				this.state.options = { ...options, gizmos: value === true };
@@ -1033,8 +1122,9 @@ class UnityViewportPanel {
 		this.postState();
 	}
 
-	private setStatus(status: string): void {
+	private setStatus(status: string, errorCode?: ViewportErrorCode): void {
 		this.state.status = status;
+		this.state.errorCode = errorCode;
 		this.postState();
 	}
 
@@ -1092,7 +1182,7 @@ class UnityViewportPanel {
 		button:hover { background: var(--vscode-button-secondaryHoverBackground); }
 		button.primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
 		button.active { outline: 1px solid var(--vscode-focusBorder); background: var(--vscode-list-activeSelectionBackground); }
-		select, input[type="number"] {
+		select {
 			height: 26px;
 			border: 1px solid var(--vscode-dropdown-border, transparent);
 			background: var(--vscode-dropdown-background);
@@ -1188,11 +1278,11 @@ class UnityViewportPanel {
 			</span>
 			<span class="control-group">
 				<label for="fps">FPS</label>
-				<input id="fps" type="number" min="1" max="60" step="1">
+				<select id="fps">${renderNumericOptions(MAX_VIEWPORT_FPS, this.state.options.fps)}</select>
 			</span>
 			<span class="control-group">
 				<label for="quality">Quality</label>
-				<input id="quality" type="number" min="1" max="100" step="1">
+				<select id="quality">${renderNumericOptions(MAX_VIEWPORT_QUALITY, this.state.options.quality)}</select>
 			</span>
 		</header>
 		<main class="viewport">
@@ -1364,6 +1454,13 @@ class ViewportStatusBarContributor implements IStatusBarContributor {
 			{ label: '$(list-tree) Focus Hierarchy', command: 'unity-cursor-toolkit.hierarchy.focus' }
 		];
 	}
+}
+
+function renderNumericOptions(maximum: number, selected: number): string {
+	return Array.from({ length: maximum }, (_, index) => {
+		const value = index + 1;
+		return `<option value="${value}"${value === selected ? ' selected' : ''}>${value}</option>`;
+	}).join('');
 }
 
 function createInitialPanelState(mode: ViewMode, host: ViewHost, connectionState: ConnectionState): ViewportPanelState {

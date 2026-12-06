@@ -289,6 +289,7 @@ export class ConnectionManager implements IConnectionManager, vscode.Disposable 
 				}
 			});
 			sock.once('error', () => settle(false));
+			sock.once('close', () => settle(false));
 			sock.once('timeout', () => settle(false));
 			sock.connect(port, 'localhost');
 		});

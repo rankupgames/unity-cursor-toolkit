@@ -10,11 +10,16 @@ Open VSX, and VS Code Marketplace. Open VSX uses the `OVSX_PAT` secret. VS Code 
 Trusted Publishing policies for `ci.yml` and `release.yml` in the
 `release-approval` environment. Check each publishing job for its result.
 
-Approved main builds attach both CI-built VSIX files to the GitHub release.
+Approved main builds attach both CI-built VSIX files and the latest stable
+[Uplink SDK UPM archive](https://github.com/rankupgames/uplink-upm/releases/latest)
+to the GitHub release. The job verifies the archive's hash and package identity.
+Retries reuse the Uplink version already attached to the release. The optional
+Uplink archive requires Unity 6000.0 or later.
 The release tag includes the UPM manifests stamped and checked in that build.
 The UPM version retains its major and minor numbers and uses the build run
 number as its patch. The release notes give the tagged UPM install URL.
-The separate tag workflow handles manually pushed release tags.
+The separate tag workflow also attaches Uplink. Before pushing a manual tag,
+update both Toolkit UPM manifests so their patch numbers match the tag's patch.
 
 The Unity-Unterm vendor workflow verifies source provenance on pull requests.
 Dispatch it with run_native enabled for the licensed macOS and Windows checks.
