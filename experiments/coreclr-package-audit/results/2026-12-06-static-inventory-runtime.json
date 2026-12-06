@@ -1,0 +1,721 @@
+{
+  "observedAt": "2026-12-06T09:24:24.671Z",
+  "sourceRevision": "58106b13597c3d2af1ab08933e9400e6eb148353",
+  "platform": "windows-x64",
+  "sourceHashes": {
+    "Packages/com.rankupgames.unity-cursor-toolkit/Editor/MCP/StaticInventoryTool.cs": "146e68bb370c4c2778e8de900eecedda290139a3f7e6eb1b9600a64bddb96629",
+    "Packages/com.rankupgames.unity-cursor-toolkit/Editor/Core/AssemblyEnumerator.cs": "2f35c5e75c385c78dd9a939e351bade083d7c81752e4b5ed0f60ce587f92d69f"
+  },
+  "mono": {
+    "editorVersion": "6000.3.9f1",
+    "project": "CursorUnityTool",
+    "entryPoint": "UnityCursorToolkit.InternalSmoke.UnityCursorToolkitInternalSmoke.ValidateStaticInventory",
+    "exitCode": 0,
+    "ownedEditorsRemaining": 0,
+    "inventorySentinelVerified": true,
+    "staticsInventory": {
+      "fields": [
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "<PrivateImplementationDetails>",
+          "field": "108CAE2CFDE73394E6F2082265D915F6E588E56BB521BDEF46EF18E7AFB5854F",
+          "fieldType": "<PrivateImplementationDetails>+__StaticArrayInitTypeSize=369",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "<PrivateImplementationDetails>",
+          "field": "4636993D3E1DA4E9D6B8F87B79E8F7C6D018580D52661950EABC3845C5897A4D",
+          "fieldType": "<PrivateImplementationDetails>+__StaticArrayInitTypeSize=12",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "<PrivateImplementationDetails>",
+          "field": "621B5F287FF5CAA475E8500440247A6B3516874B461DDFF5227D683200737BAB",
+          "fieldType": "<PrivateImplementationDetails>+__StaticArrayInitTypeSize=1733",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "EditorValidationStatusSmoke",
+          "field": "BoolKeys",
+          "fieldType": "System.String[]",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "EditorValidationStatusSmoke",
+          "field": "IntKeys",
+          "fieldType": "System.String[]",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "EditorValidationStatusSmoke",
+          "field": "StaticPrivate",
+          "fieldType": "System.Reflection.BindingFlags",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "EditorValidationStatusSmoke",
+          "field": "StringKeys",
+          "fieldType": "System.String[]",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "ReadmeEditor",
+          "field": "k_Space",
+          "fieldType": "System.Single",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "ReadmeEditor",
+          "field": "s_ReadmeSourceDirectory",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "ReadmeEditor",
+          "field": "s_ShowedReadmeSessionStateName",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.AgentCommandLifecycleSmoke+<>c",
+          "field": "<>9",
+          "fieldType": "UnityCursorToolkit.InternalSmoke.AgentCommandLifecycleSmoke+<>c",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.AgentCommandLifecycleSmoke+<>c",
+          "field": "<>9__4_2",
+          "fieldType": "UnityCursorToolkit.AgentCommands.AgentCommandHandler",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.AgentCommandLifecycleSmoke+<>c",
+          "field": "<>9__6_1",
+          "fieldType": "System.Predicate`1[[System.Reflection.MethodInfo, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089]]",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.AgentCommandLifecycleSmoke+ResultFraming",
+          "field": "CommandName",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.AgentCommandLifecycleSmoke+ResultFraming",
+          "field": "caseIndex",
+          "fieldType": "System.Int32",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.AgentCommandLifecycleSmoke+ResultFraming",
+          "field": "client",
+          "fieldType": "System.Net.Sockets.TcpClient",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.AgentCommandLifecycleSmoke+ResultFraming",
+          "field": "connecting",
+          "fieldType": "System.IAsyncResult",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.AgentCommandLifecycleSmoke+ResultFraming",
+          "field": "deadline",
+          "fieldType": "System.Double",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.AgentCommandLifecycleSmoke+ResultFraming",
+          "field": "pending",
+          "fieldType": "System.Collections.Generic.List`1[[System.Byte, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089]]",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.AgentCommandLifecycleSmoke+ResultFraming",
+          "field": "receive",
+          "fieldType": "System.Byte[]",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.AgentCommandLifecycleSmoke+ResultFraming",
+          "field": "requestId",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.AgentCommandLifecycleSmoke+ResultFraming",
+          "field": "responses",
+          "fieldType": "System.Int32",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.AgentCommandLifecycleSmoke+ResultFraming",
+          "field": "runId",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.AgentCommandLifecycleSmoke+ResultFraming",
+          "field": "stream",
+          "fieldType": "System.Net.Sockets.NetworkStream",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.AgentCommandLifecycleSmoke",
+          "field": "EditorPrefix",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.AgentCommandLifecycleSmoke",
+          "field": "PlayPrefix",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.AgentCommandLifecycleSmoke",
+          "field": "PrivateInstance",
+          "fieldType": "System.Reflection.BindingFlags",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.AgentCommandLifecycleSmoke",
+          "field": "PrivateStatic",
+          "fieldType": "System.Reflection.BindingFlags",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.PlaySessionMonitorSmoke+<>c",
+          "field": "<>9",
+          "fieldType": "UnityCursorToolkit.InternalSmoke.PlaySessionMonitorSmoke+<>c",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.PlaySessionMonitorSmoke+<>c",
+          "field": "<>9__0_0",
+          "fieldType": "System.Predicate`1[[UnityCursorToolkit.InternalSmoke.PlaySessionMonitorSmoke+Reference, Assembly-CSharp-Editor, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null]]",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.PlaySessionMonitorSmoke+<>c",
+          "field": "<>9__0_1",
+          "fieldType": "System.Predicate`1[[UnityCursorToolkit.InternalSmoke.PlaySessionMonitorSmoke+Reference, Assembly-CSharp-Editor, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null]]",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.PlaySessionMonitorSmoke",
+          "field": "CandidateComponentField",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.PlaySessionMonitorSmoke",
+          "field": "CandidateObjectField",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.PlaySessionMonitorSmoke",
+          "field": "ContextField",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UCTEditorWindowCaptureSpike+<>c",
+          "field": "<>9",
+          "fieldType": "UnityCursorToolkit.InternalSmoke.UCTEditorWindowCaptureSpike+<>c",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UCTEditorWindowCaptureSpike+<>c",
+          "field": "<>9__48_0",
+          "fieldType": "System.Converter`2[[System.Reflection.ParameterInfo, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089],[System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089]]",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UCTEditorWindowCaptureSpike",
+          "field": "allCapturesSucceeded",
+          "fieldType": "System.Boolean",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UCTEditorWindowCaptureSpike",
+          "field": "autoQuit",
+          "fieldType": "System.Boolean",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UCTEditorWindowCaptureSpike",
+          "field": "captureMethod",
+          "fieldType": "System.Reflection.MethodInfo",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UCTEditorWindowCaptureSpike",
+          "field": "captureResults",
+          "fieldType": "System.Collections.Generic.List`1[[System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089]]",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UCTEditorWindowCaptureSpike",
+          "field": "deadline",
+          "fieldType": "System.DateTime",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UCTEditorWindowCaptureSpike",
+          "field": "finished",
+          "fieldType": "System.Boolean",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UCTEditorWindowCaptureSpike",
+          "field": "firstFrameAt",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UCTEditorWindowCaptureSpike",
+          "field": "frame",
+          "fieldType": "System.Int32",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UCTEditorWindowCaptureSpike",
+          "field": "gameWindow",
+          "fieldType": "UnityEditor.EditorWindow",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UCTEditorWindowCaptureSpike",
+          "field": "inputAngle",
+          "fieldType": "System.Single",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UCTEditorWindowCaptureSpike",
+          "field": "inputChanged",
+          "fieldType": "System.Boolean",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UCTEditorWindowCaptureSpike",
+          "field": "inputError",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UCTEditorWindowCaptureSpike",
+          "field": "inputMethod",
+          "fieldType": "System.Reflection.MethodInfo",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UCTEditorWindowCaptureSpike",
+          "field": "inspectorWindow",
+          "fieldType": "UnityEditor.EditorWindow",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UCTEditorWindowCaptureSpike",
+          "field": "outputDir",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UCTEditorWindowCaptureSpike",
+          "field": "ownedFixture",
+          "fieldType": "System.Boolean",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UCTEditorWindowCaptureSpike",
+          "field": "packageWindow",
+          "fieldType": "UnityEditor.EditorWindow",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UCTEditorWindowCaptureSpike",
+          "field": "probeWindow",
+          "fieldType": "UnityEditor.EditorWindow",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UCTEditorWindowCaptureSpike",
+          "field": "resultPath",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UCTEditorWindowCaptureSpike",
+          "field": "rotationBefore",
+          "fieldType": "UnityEngine.Quaternion",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UCTEditorWindowCaptureSpike",
+          "field": "rotationCaptured",
+          "fieldType": "System.Boolean",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UCTEditorWindowCaptureSpike",
+          "field": "sceneWindow",
+          "fieldType": "UnityEditor.EditorWindow",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UCTEditorWindowCaptureSpike",
+          "field": "started",
+          "fieldType": "System.Boolean",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UCTEditorWindowCaptureSpike",
+          "field": "stopPath",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UCTEditorWindowCaptureSpike",
+          "field": "visibilityEvidence",
+          "fieldType": "System.Collections.Generic.List`1[[System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089]]",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UnityCursorToolkitInternalSmoke",
+          "field": "AttemptsKey",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UnityCursorToolkitInternalSmoke",
+          "field": "FailureRunIdKey",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UnityCursorToolkitInternalSmoke",
+          "field": "LiveViewportFpsKey",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UnityCursorToolkitInternalSmoke",
+          "field": "LiveViewportHeightKey",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UnityCursorToolkitInternalSmoke",
+          "field": "LiveViewportQualityKey",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UnityCursorToolkitInternalSmoke",
+          "field": "LiveViewportSessionIdKey",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UnityCursorToolkitInternalSmoke",
+          "field": "LiveViewportStatusPathKey",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UnityCursorToolkitInternalSmoke",
+          "field": "LiveViewportWidthKey",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UnityCursorToolkitInternalSmoke",
+          "field": "PhaseKey",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UnityCursorToolkitInternalSmoke",
+          "field": "ResultPathKey",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UnityCursorToolkitInternalSmoke",
+          "field": "RunningKey",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UnityCursorToolkitInternalSmoke",
+          "field": "StartedTicksKey",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UnityCursorToolkitInternalSmoke",
+          "field": "SuccessRunIdKey",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UnityCursorToolkitInternalSmoke",
+          "field": "TimeoutSeconds",
+          "fieldType": "System.Int32",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UnityCursorToolkitInternalSmoke",
+          "field": "ViewportFramePathKey",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UnityCursorToolkitInternalSmoke",
+          "field": "inventorySentinel",
+          "fieldType": "System.Int32",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UnityCursorToolkitInternalSmoke",
+          "field": "orientationMarkersPainted",
+          "fieldType": "System.Boolean",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.InternalSmoke.UnityCursorToolkitInternalSmoke",
+          "field": "orientationView",
+          "fieldType": "UnityEditor.SceneView",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp-Editor",
+          "type": "UnityCursorToolkit.ViewportServiceBuild",
+          "field": "ScenePath",
+          "fieldType": "System.String",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp",
+          "type": "<PrivateImplementationDetails>",
+          "field": "83C97A9668A0D4B612DAC6AF38BC8327F129637A73F404658F18EFE5C5B30E9D",
+          "fieldType": "<PrivateImplementationDetails>+__StaticArrayInitTypeSize=183",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp",
+          "type": "<PrivateImplementationDetails>",
+          "field": "E30168ADAEF037AE2E259B30BE9345B5B34419C36486A56F03EFF714B8E03C24",
+          "fieldType": "<PrivateImplementationDetails>+__StaticArrayInitTypeSize=296",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "Assembly-CSharp",
+          "type": "UnityCursorToolkit.ViewportService.ViewportServiceServer",
+          "field": "DefaultPort",
+          "fieldType": "System.Int32",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "UnityCursorToolkit.Spotlight.Tests",
+          "type": "<PrivateImplementationDetails>",
+          "field": "25CAF9A0EC4D70255806410A6767D12BAE38439B8B9097F0E6B4EE48D50EB7C0",
+          "fieldType": "<PrivateImplementationDetails>+__StaticArrayInitTypeSize=99",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "UnityCursorToolkit.Spotlight.Tests",
+          "type": "<PrivateImplementationDetails>",
+          "field": "A092AC5FB88B7C1CAE60CCA205283F9C4D7943D83BB0594879EACDAF2FA72342",
+          "fieldType": "<PrivateImplementationDetails>+__StaticArrayInitTypeSize=147",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "UnityCursorToolkit.Spotlight.Tests",
+          "type": "UnityCursorToolkit.Tests.SpotlightTests+<>c",
+          "field": "<>9",
+          "fieldType": "UnityCursorToolkit.Tests.SpotlightTests+<>c",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "UnityCursorToolkit.Spotlight.Tests",
+          "type": "UnityCursorToolkit.Tests.SpotlightTests+<>c",
+          "field": "<>9__21_0",
+          "fieldType": "System.Func`2[[System.Object, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089],[System.Boolean, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089]]",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "UnityCursorToolkit.Spotlight.Tests",
+          "type": "UnityCursorToolkit.Tests.SpotlightTests+<>c",
+          "field": "<>9__21_1",
+          "fieldType": "System.Func`2[[System.Object, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089],[System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089]]",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "UnityCursorToolkit.Spotlight.Tests",
+          "type": "UnityCursorToolkit.Tests.SpotlightTests",
+          "field": "Members",
+          "fieldType": "System.Reflection.BindingFlags",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "UnityCursorToolkit.Spotlight.Tests",
+          "type": "UnityCursorToolkit.Tests.SpotlightTests",
+          "field": "SearchType",
+          "fieldType": "System.Type",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "UnityCursorToolkit.Spotlight.Tests",
+          "type": "UnityCursorToolkit.Tests.SpotlightTests",
+          "field": "WindowType",
+          "fieldType": "System.Type",
+          "hasCleanupAttribute": false
+        },
+        {
+          "assembly": "UnityCursorToolkit.Spotlight.Tests",
+          "type": "UnityCursorToolkit.Tests.SpotlightTests",
+          "field": "commandCalls",
+          "fieldType": "System.Int32",
+          "hasCleanupAttribute": false
+        }
+      ],
+      "assembliesScanned": 3,
+      "typesScanned": 89,
+      "truncated": false,
+      "errors": [],
+      "durationMs": 246,
+      "maxAssemblies": 128,
+      "maxTypes": 2048,
+      "maxFields": 4096,
+      "maxDurationMs": 500
+    },
+    "observedAt": "2026-12-06T09:21:54.436Z"
+  },
+  "coreclr": {
+    "editorVersion": "7000.0.0a16",
+    "channel": "alpha",
+    "scope": "Disposable project compiling the current collector and assembly enumerator. The fixture calls Collect directly.",
+    "exitCode": 0,
+    "observation": {
+      "runtime": "System.Private.CoreLib",
+      "locationPresent": true,
+      "first": {
+        "count": 8,
+        "assemblies": 1,
+        "types": 20,
+        "ms": 229,
+        "found": true,
+        "truncated": false
+      },
+      "second": {
+        "count": 8,
+        "assemblies": 1,
+        "types": 20,
+        "ms": 57,
+        "found": true,
+        "truncated": false
+      }
+    },
+    "observedAt": "2026-12-06T09:23:33.535Z"
+  },
+  "broadSmoke": {
+    "editorVersion": "6000.3.9f1",
+    "scope": "Earlier internal smoke before the dedicated native inventory run.",
+    "exitCode": 1,
+    "firstInventory": {
+      "fields": 0,
+      "assembliesScanned": 0,
+      "typesScanned": 0,
+      "durationMs": 1444,
+      "maxDurationMs": 500,
+      "truncated": true
+    },
+    "observedAt": "2026-12-06T08:46:52.068Z"
+  },
+  "legacy": {
+    "editorVersion": "2019.4.40f1",
+    "execution": "skipped",
+    "reason": "Existing project instruction excludes native execution on this Editor."
+  }
+}
