@@ -969,6 +969,7 @@ async function testUnityEditorLauncher() {
 			{ name: 'Play Mode', isPlaying: true, calls: ['project_info', 'status'], error: 'shutdown-blocked' },
 			{ name: 'save refusal', refuseSave: true, calls: ['project_info', 'status', 'saveAndQuit'], error: 'shutdown-blocked' },
 			{ name: 'abnormal exit', exitCode: 1, calls: ['project_info', 'status', 'saveAndQuit'], error: 'exit-unconfirmed' },
+			{ name: 'relocated bridge', relocated: true, calls: ['project_info', 'status', 'saveAndQuit'], result: true },
 			{ name: 'normal exit', calls: ['project_info', 'status', 'saveAndQuit'], result: true }
 		];
 		for (const fixture of cases) {
@@ -1001,7 +1002,8 @@ async function testUnityEditorLauncher() {
 			});
 			const port = await listenOnLocalhost(server);
 			try {
-				const stop = stopOwnedUnityEditor({ projectPath, pid, sessionOwned: fixture.owns ?? true, exit }, version, { port });
+				const ports = fixture.relocated ? [await getUnusedPort(), port] : [port];
+				const stop = stopOwnedUnityEditor({ projectPath, pid, sessionOwned: fixture.owns ?? true, exit }, version, { ports });
 				if (fixture.error) await assert.rejects(stop, { code: fixture.error }, fixture.name);
 				else assert.strictEqual(await stop, fixture.result, fixture.name);
 				assert.deepStrictEqual(calls, fixture.calls, fixture.name);

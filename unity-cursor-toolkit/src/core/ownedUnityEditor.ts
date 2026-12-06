@@ -20,11 +20,14 @@ export function shouldStopEditorAfterPanelClose(
 export async function stopOwnedUnityEditor(
 	launch: UnityEditorLaunchResult,
 	version: string,
-	{ port, startupDeadline = 0, exitTimeoutMs = 15_000 }: { port?: number; startupDeadline?: number; exitTimeoutMs?: number } = {}
+	{ ports = parsePorts(undefined), startupDeadline = 0, exitTimeoutMs = 15_000 }: {
+		ports?: readonly number[];
+		startupDeadline?: number;
+		exitTimeoutMs?: number;
+	} = {}
 ): Promise<boolean> {
 	if (!launch.sessionOwned || launch.pid == null || launch.exit == null || launch.processError != null) return false;
 
-	const ports = port == null ? parsePorts(undefined) : [port];
 	const bridge = new StandaloneUnityConnection(ports, launch.projectPath, {
 		pid: launch.pid,
 		version,

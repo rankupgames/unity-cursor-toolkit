@@ -29,6 +29,7 @@ import { HotReloadModule } from './hot-reload/index';
 import { McpModule } from './mcp/index';
 import { MigrationModule } from './migration/module';
 import { createCombinedMcpConfigText, getMcpServerPath } from './mcp/clientConfig';
+import { parsePorts } from './mcp/standaloneConnection';
 import { DebugModule } from './debug/index';
 import { ProjectModule, hasLinkedUnityProject, getLinkedProjectPath, isScriptInstalledInLinkedProject, handleUnityProjectSetup } from './project/index';
 import { RemoteShellModule } from './remote-shell/index';
@@ -335,7 +336,6 @@ async function attemptConnection(isInitialSetup: boolean, generation: number): P
 		return;
 	}
 	if (launchedPort) {
-		if (ownedEditor?.launch === launchResult) ownedEditor.port = launchedPort;
 		const hidden = await hideUnityEditor(launchResult.pid, process.platform, launchResult.launchId);
 		if (isConnectionRequestCurrent(generation) === false) {
 			return;
@@ -406,8 +406,9 @@ async function connectToLinkedUnityProject(projectPath: string, generation: numb
 async function connectToLinkedUnityProjectOnce(projectPath: string, generation: number): Promise<number | null> {
 	const excludedPorts = new Set<number>();
 	const expectedVersion = readUnityProjectVersion(projectPath);
-	const expectedPid = ownedEditor?.launch.projectPath === projectPath && ownedEditor.launch.processError == null
-		? ownedEditor.launch.pid
+	const session = ownedEditor;
+	const expectedPid = session?.launch.projectPath === projectPath && session.launch.processError == null
+		? session.launch.pid
 		: undefined;
 
 	while (isConnectionRequestCurrent(generation)) {
@@ -426,6 +427,9 @@ async function connectToLinkedUnityProjectOnce(projectPath: string, generation: 
 		// Older packages can attach. Shutdown still requires a PID on the shutdown socket.
 		if (matchesUnityProjectInfo(projectPath, expectedVersion, response, expectedPid, { allowMissingPid: true })) {
 			const projectInfo = typeof response?.result === 'string' ? JSON.parse(response.result) : response?.result;
+			if (session != null && session === ownedEditor && expectedPid != null && projectInfo.editorPid === expectedPid) {
+				session.port = port;
+			}
 			connection.acceptProjectInfo(projectInfo, projectPath);
 			return port;
 		}
@@ -445,8 +449,10 @@ async function disconnectOwnedEditor(): Promise<boolean> {
 		const session = ownedEditor;
 		if (session == null) return false;
 		try {
+			const configuredPorts = parsePorts(undefined);
+			const ports = session.port == null ? configuredPorts : [session.port, ...configuredPorts.filter(port => port !== session.port)];
 			const stopped = await stopOwnedUnityEditor(session.launch, session.version, {
-				port: session.port,
+				ports,
 				startupDeadline: session.port == null ? session.startupDeadline : undefined
 			});
 			if (ownedEditor === session) ownedEditor = undefined;
