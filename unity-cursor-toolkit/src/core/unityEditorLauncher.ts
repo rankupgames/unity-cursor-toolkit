@@ -16,6 +16,7 @@ import type { ChildProcess } from 'child_process';
 const DEFAULT_LAUNCH_LOCK_TTL_MS = 10 * 60 * 1000;
 const PID_VISIBILITY_GRACE_MS = 30 * 1000;
 const DEFAULT_HIDE_RETRY_DELAYS_MS = [5_000, 15_000, 30_000, 60_000] as const;
+const EDITOR_VERSION_TIMEOUT_MS = 10_000;
 const UNITY_EDITOR_VERSION_PATTERN = /^\d+\.\d+\.\d+[abcfp]\d+(?:[A-Za-z0-9._-]*)?$/i;
 const scheduledHideTimers = new Map<string, ReturnType<typeof setTimeout>[]>();
 const activeHideSessions = new Map<string, number>();
@@ -23,7 +24,8 @@ const activeHideSessions = new Map<string, number>();
 type SpawnUnityProcess = (command: string, args: readonly string[], options: { detached: true; stdio: 'ignore' }) => ChildProcess;
 type HideUnityProcess = (pid: number, platform: NodeJS.Platform, launchId?: string) => Promise<boolean> | boolean;
 
-export type UnityEditorLaunchErrorCode = 'editor-not-found' | 'project-locked' | 'handshake-failed' | 'launch-failed' | 'lock-failed' | 'license-failed';
+export type UnityEditorLaunchErrorCode = 'project-version-unavailable' | 'editor-not-found' | 'editor-version-mismatch'
+	| 'editor-version-unverified' | 'project-locked' | 'handshake-failed' | 'launch-cancelled' | 'launch-failed' | 'lock-failed' | 'license-failed';
 
 export class UnityEditorLaunchError extends Error {
 	public readonly code: UnityEditorLaunchErrorCode;
@@ -56,6 +58,8 @@ export interface UnityEditorLaunchOptions {
 
 export interface UnityEditorSessionOptions extends UnityEditorLaunchOptions {
 	readonly isToolkitResponsive?: () => Promise<boolean> | boolean;
+	readonly readInstalledVersion?: (editorPath: string) => Promise<string>;
+	readonly canLaunch?: () => boolean;
 }
 
 export interface UnityEditorLaunchPlan {
@@ -125,6 +129,14 @@ export function resolveUnityEditorPath(projectPath: string, options: UnityEditor
 
 export function readUnityProjectVersion(projectPath: string): string | null {
 	return readProjectVersion(projectPath, {});
+}
+
+export function requireUnityProjectVersion(projectPath: string, options: UnityEditorLaunchOptions = {}): string {
+	const version = readProjectVersion(projectPath, options);
+	if (version == null) {
+		throw new UnityEditorLaunchError('project-version-unavailable', `Cannot read a valid Editor version from ${path.join(projectPath, 'ProjectSettings', 'ProjectVersion.txt')}.`);
+	}
+	return version;
 }
 
 export function parseUnityProjectVersion(versionText: string): string | null {
@@ -202,7 +214,11 @@ function createUnityEditorLaunchPlanFromPath(projectPath: string, editorPath: st
 }
 
 export function launchUnityEditor(projectPath: string, options: UnityEditorLaunchOptions = {}): UnityEditorLaunchResult {
-	const plan = createUnityEditorLaunchPlan(projectPath, options);
+	return launchUnityEditorFromPlan(createUnityEditorLaunchPlan(projectPath, options), options);
+}
+
+function launchUnityEditorFromPlan(plan: UnityEditorLaunchPlan, options: UnityEditorLaunchOptions): UnityEditorLaunchResult {
+	const { projectPath } = plan;
 	const lockHandle = acquireLaunchLock(plan, options);
 	const launchId = lockHandle.launchId;
 	const spawnProcess = options.spawnProcess ?? spawn;
@@ -260,6 +276,7 @@ export function launchUnityEditor(projectPath: string, options: UnityEditorLaunc
 }
 
 export async function launchOrReuseUnityEditor(projectPath: string, options: UnityEditorSessionOptions = {}): Promise<UnityEditorLaunchResult> {
+	const expectedVersion = requireUnityProjectVersion(projectPath, options);
 	const projectLockPath = path.join(projectPath, 'Temp', 'UnityLockfile');
 	if (options.forceNewInstance !== true && fs.existsSync(projectLockPath)) {
 		if (options.isToolkitResponsive == null) {
@@ -291,7 +308,41 @@ export async function launchOrReuseUnityEditor(projectPath: string, options: Uni
 		);
 	}
 
-	return launchUnityEditor(projectPath, options);
+	const candidate = resolveUnityEditorPath(projectPath, options);
+	if (candidate == null) {
+		throw new UnityEditorLaunchError('editor-not-found', `Unity Editor ${expectedVersion} was not found. Install it or set unityCursorToolkit.unityEditorPath or UNITY_CURSOR_TOOLKIT_UNITY_PATH.`);
+	}
+	const platform = options.platform ?? process.platform;
+	const editorPath = (platform === 'win32' ? path.win32 : path.posix).resolve(candidate);
+	let installedVersion: string;
+	try {
+		installedVersion = await (options.readInstalledVersion ?? readInstalledUnityVersion)(editorPath);
+		if (!UNITY_EDITOR_VERSION_PATTERN.test(installedVersion)) {
+			throw new Error('Unity did not report a valid version.');
+		}
+	} catch (error) {
+		throw new UnityEditorLaunchError('editor-version-unverified', `Cannot verify Unity Editor ${expectedVersion} at ${editorPath}. Check your Editor installation.`, error);
+	}
+	if (options.canLaunch?.() === false) {
+		throw new UnityEditorLaunchError('launch-cancelled', 'Unity Editor launch was cancelled.');
+	}
+	const currentVersion = requireUnityProjectVersion(projectPath, options);
+	if (installedVersion !== currentVersion) {
+		throw new UnityEditorLaunchError('editor-version-mismatch', `The project requires Unity ${currentVersion}, but ${editorPath} reports ${installedVersion}.`);
+	}
+	return launchUnityEditorFromPlan(createUnityEditorLaunchPlanFromPath(projectPath, editorPath, options), options);
+}
+
+function readInstalledUnityVersion(editorPath: string): Promise<string> {
+	return new Promise((resolve, reject) => {
+		execFile(editorPath, ['-version'], { timeout: EDITOR_VERSION_TIMEOUT_MS, maxBuffer: 4096, windowsHide: true }, (error, stdout) => {
+			if (error) {
+				reject(error);
+				return;
+			}
+			resolve(stdout.trim());
+		});
+	});
 }
 
 function acquireLaunchLock(plan: UnityEditorLaunchPlan, options: UnityEditorLaunchOptions): LaunchLockHandle {
