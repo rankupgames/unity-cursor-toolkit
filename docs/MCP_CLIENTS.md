@@ -66,23 +66,38 @@ Read-only MCP mode allows the read and blocks the write. Editors before Unity
 2020.1 return `capability_unavailable` for both actions. The mode changes and
 post-reload reads were verified on Windows Unity `6000.3.9f1`.
 
-## Pipeline Discovery and Local Plans
+## Pipeline Commands
 
-Use `pipeline.commands` with `action: "list"`, an absolute `projectPath`, and
-the exact `editorPid`. Discovery requires CLI `1.0.0-beta.12`, official
-Pipeline `0.8.0-exp.1` in the manifest, lock, and resolved package, and one
-ready matching Editor. It checks project path, version, PID, and port before
-and after listing. Other versions, ambiguous targets, malformed catalogs,
-and backend failures return typed errors without fallback.
+Unity Pipeline is a composed first-party backend. Use `pipeline.commands`
+with `action: "list"`, an absolute `projectPath`, and the exact `editorPid`.
+The catalog returns command groups, descriptions, parameter schemas, and
+reviewed classifications. Projects pinned to Pipeline `0.8.0-exp.1` with CLI
+`1.0.0-beta.12` can discover commands and inspect local plans.
 
-The catalog returns schemas and reviewed classifications. These classifications
-describe SDK source; they do not prove which runtime handler a name selects.
-All entries have `executionEligible: false`. `action: "run"` accepts `command`,
-`args`, `dryRun`, and `timeoutMs` but cannot dispatch commands in this
-milestone. Read-only commands return `provenance_unverified`; mutating,
-destructive, and escape commands return `policy_refused`; unknown commands
-return `unknown_command`. Dry runs inspect local metadata and policy without
-CLI traffic. Global read-only mode permits this discovery and refusal flow.
+Execution requires official Pipeline `1.0.1`, CLI `1.0.0`, matching reviewed
+package sources, and an exact ready Editor. Use
+`UNITY_CURSOR_TOOLKIT_PIPELINE_CLI_PATH` to select the Pipeline CLI binary
+when another Toolkit tool uses a different pin. Discovery and execution
+verify the project, Editor version, PID, and port. Execution also checks the
+first-party catalog row and its parameter schema.
+
+Set `action: "run"` and choose an entry with `executionEligible: true`.
+`editor.status`, `authoring.get_root`, and `gameobject.get_selection` take
+no arguments. `asset.read_text` accepts a project `Assets/` file as `args.path`
+and an optional `args["max-bytes"]` up to 65536. `gameobject.set_selection`
+clears the selection with no arguments. `asset.delete` accepts a regular
+`Assets/` file as `args.asset`. `authoring.set_root` accepts an existing
+subfolder of `Assets/` as `args.root`. Both require `args.confirm: true`.
+Use `dryRun: true` to preview the checks without contacting the Editor.
+Deletion checks that the file is unchanged at the end of preflight. The
+Editor then deletes by path, so avoid editing or replacing the asset while
+deletion is running.
+
+Read-only mode permits only reviewed reads. Unknown commands and unapproved
+policy-escape commands are refused. If a command is dispatched
+and its outcome cannot be verified, the response reports `executed: null`.
+Check the same Editor before retrying. The tested execution profile is for
+Unity 6.3.
 
 Set `UNITY_CURSOR_TOOLKIT_PIPELINE_AUDIT_PATH` explicitly before any call.
 The writer records a durable start and outcome with a shared invocation ID,

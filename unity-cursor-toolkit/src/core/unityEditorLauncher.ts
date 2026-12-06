@@ -127,6 +127,12 @@ export function readUnityProjectVersion(projectPath: string): string | null {
 	return readProjectVersion(projectPath, {});
 }
 
+export function parseUnityProjectVersion(versionText: string): string | null {
+	const match = /^m_EditorVersion:\s*(.+)$/m.exec(versionText);
+	const version = match == null ? null : match[1].trim();
+	return version != null && UNITY_EDITOR_VERSION_PATTERN.test(version) ? version : null;
+}
+
 export function matchesUnityProjectInfo(projectPath: string, expectedVersion: string | null, response: Record<string, unknown> | null): boolean {
 	const result = response?.result;
 	let projectInfo: Record<string, unknown> | null = null;
@@ -722,10 +728,7 @@ export function readUnityEditorLaunchFailure(logPath: string): UnityEditorLaunch
 function readProjectVersion(projectPath: string, options: UnityEditorLaunchOptions): string | null {
 	try {
 		const read = options.readFile ?? ((candidate: string) => fs.readFileSync(candidate, 'utf8'));
-		const versionText = read(path.join(projectPath, 'ProjectSettings', 'ProjectVersion.txt'));
-		const match = /^m_EditorVersion:\s*(.+)$/m.exec(versionText);
-		const version = match == null ? null : match[1].trim();
-		return version != null && UNITY_EDITOR_VERSION_PATTERN.test(version) ? version : null;
+		return parseUnityProjectVersion(read(path.join(projectPath, 'ProjectSettings', 'ProjectVersion.txt')));
 	} catch {
 		return null;
 	}

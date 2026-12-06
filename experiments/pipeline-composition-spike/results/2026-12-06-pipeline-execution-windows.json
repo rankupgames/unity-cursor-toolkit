@@ -1,0 +1,290 @@
+{
+  "dateUtc": "2026-12-06",
+  "platform": "windows-x64",
+  "editorRevision": "7a9955a4f2fa",
+  "officialPipelinePackage": {
+    "version": "1.0.1",
+    "publishedAt": "2026-11-20T14:21:31.421Z",
+    "archiveSha1": "c0af79690db1fdbc7076658c338a320f40a3b41d"
+  },
+  "directCliExecution": {
+    "pipelineVersion": "1.0.1",
+    "cliVersion": "1.0.0",
+    "editorVersion": "6000.3.9f1",
+    "checks": [
+      {
+        "check": "policy_refused",
+        "refused": true
+      },
+      {
+        "check": "policy_refused",
+        "refused": true
+      },
+      {
+        "check": "policy_refused",
+        "refused": true
+      },
+      {
+        "check": "unknown_command",
+        "refused": true
+      },
+      {
+        "check": "confirmation_required",
+        "refused": true
+      },
+      {
+        "check": "dry_run_preserved_owned_asset",
+        "passed": true
+      },
+      {
+        "check": "verified_asset_read",
+        "passed": true
+      },
+      {
+        "check": "verified_authoring_root_read",
+        "passed": true
+      },
+      {
+        "check": "verified_editor_status_read",
+        "passed": true
+      },
+      {
+        "check": "verified_nonempty_selection_read",
+        "passed": true
+      },
+      {
+        "check": "verified_selection_clear",
+        "passed": true
+      },
+      {
+        "check": "confirmed_synthetic_asset_deletion",
+        "passed": true
+      }
+    ],
+    "catalog": {
+      "count": 184,
+      "verifiedCommands": [
+        "asset.delete",
+        "asset.read_text",
+        "authoring.get_root",
+        "editor.status",
+        "gameobject.get_selection",
+        "gameobject.set_selection"
+      ]
+    },
+    "audit": {
+      "pairs": 13,
+      "executedCommands": [
+        "asset.read_text",
+        "authoring.get_root",
+        "editor.status",
+        "gameobject.get_selection",
+        "gameobject.set_selection",
+        "asset.delete"
+      ]
+    },
+    "passed": true,
+    "normalExit": true,
+    "remainingOwnedEditors": 0,
+    "journalTerminalRecords": [
+      {
+        "action": "list",
+        "command": "unknown",
+        "classification": "read_only",
+        "outcome": "success",
+        "code": "ok"
+      },
+      {
+        "action": "run",
+        "command": "gameobject.set_selection",
+        "classification": "mutating",
+        "outcome": "refused",
+        "code": "policy_refused"
+      },
+      {
+        "action": "run",
+        "command": "asset.delete",
+        "classification": "destructive",
+        "outcome": "refused",
+        "code": "policy_refused"
+      },
+      {
+        "action": "run",
+        "command": "editor.search",
+        "classification": "escape",
+        "outcome": "refused",
+        "code": "policy_refused"
+      },
+      {
+        "action": "run",
+        "command": "unknown",
+        "classification": "unknown",
+        "outcome": "refused",
+        "code": "unknown_command"
+      },
+      {
+        "action": "run",
+        "command": "asset.delete",
+        "classification": "destructive",
+        "outcome": "refused",
+        "code": "confirmation_required"
+      },
+      {
+        "action": "plan",
+        "command": "asset.delete",
+        "classification": "destructive",
+        "outcome": "success",
+        "code": "ok"
+      },
+      {
+        "action": "run",
+        "command": "asset.read_text",
+        "classification": "read_only",
+        "outcome": "success",
+        "code": "ok"
+      },
+      {
+        "action": "run",
+        "command": "authoring.get_root",
+        "classification": "read_only",
+        "outcome": "success",
+        "code": "ok"
+      },
+      {
+        "action": "run",
+        "command": "editor.status",
+        "classification": "read_only",
+        "outcome": "success",
+        "code": "ok"
+      },
+      {
+        "action": "run",
+        "command": "gameobject.get_selection",
+        "classification": "read_only",
+        "outcome": "success",
+        "code": "ok"
+      },
+      {
+        "action": "run",
+        "command": "gameobject.set_selection",
+        "classification": "mutating",
+        "outcome": "success",
+        "code": "ok"
+      },
+      {
+        "action": "run",
+        "command": "asset.delete",
+        "classification": "destructive",
+        "outcome": "success",
+        "code": "ok"
+      }
+    ]
+  },
+  "scopedPolicyChange": {
+    "pipelineVersion": "1.0.1",
+    "cliVersion": "1.0.0",
+    "editorVersion": "6000.3.9f1",
+    "checks": [
+      {
+        "check": "policy_refused",
+        "refused": true
+      },
+      {
+        "check": "confirmation_required",
+        "refused": true
+      },
+      {
+        "check": "invalid_arguments",
+        "refused": true
+      },
+      {
+        "check": "root_dry_run_without_backend_traffic",
+        "passed": true
+      },
+      {
+        "check": "confirmed_in_project_root_change",
+        "passed": true
+      }
+    ],
+    "catalog": {
+      "count": 184,
+      "verifiedCommands": [
+        "asset.delete",
+        "asset.read_text",
+        "authoring.get_root",
+        "authoring.set_root",
+        "editor.status",
+        "gameobject.get_selection",
+        "gameobject.set_selection"
+      ]
+    },
+    "audit": {
+      "pairs": 8,
+      "executedCommands": [
+        "authoring.set_root",
+        "authoring.get_root"
+      ]
+    },
+    "passed": true,
+    "normalExit": true,
+    "remainingOwnedEditors": 0,
+    "journalTerminalRecords": [
+      {
+        "action": "list",
+        "command": "unknown",
+        "classification": "read_only",
+        "outcome": "success",
+        "code": "ok"
+      },
+      {
+        "action": "list",
+        "command": "unknown",
+        "classification": "read_only",
+        "outcome": "success",
+        "code": "ok"
+      },
+      {
+        "action": "run",
+        "command": "authoring.set_root",
+        "classification": "escape",
+        "outcome": "refused",
+        "code": "policy_refused"
+      },
+      {
+        "action": "run",
+        "command": "authoring.set_root",
+        "classification": "escape",
+        "outcome": "refused",
+        "code": "confirmation_required"
+      },
+      {
+        "action": "run",
+        "command": "authoring.set_root",
+        "classification": "escape",
+        "outcome": "refused",
+        "code": "invalid_arguments"
+      },
+      {
+        "action": "plan",
+        "command": "authoring.set_root",
+        "classification": "escape",
+        "outcome": "success",
+        "code": "ok"
+      },
+      {
+        "action": "run",
+        "command": "authoring.set_root",
+        "classification": "escape",
+        "outcome": "success",
+        "code": "ok"
+      },
+      {
+        "action": "run",
+        "command": "authoring.get_root",
+        "classification": "read_only",
+        "outcome": "success",
+        "code": "ok"
+      }
+    ]
+  }
+}

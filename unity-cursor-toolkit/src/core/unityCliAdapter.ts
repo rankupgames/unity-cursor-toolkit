@@ -2,6 +2,7 @@ import { spawn, execFile } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { readUnityProjectVersion } from './unityEditorLauncher';
+import { PIPELINE_CATALOG_PAGE_SIZE, PIPELINE_COMMAND_REVIEWS } from './pipelineCommandPolicy';
 
 export const UNITY_CLI_EXPECTED_VERSION = '1.0.0-beta.12';
 
@@ -198,25 +199,48 @@ function parseOutput(output: UnityCliOutput, command: string, truncated: boolean
 	return result;
 }
 
+function parsePipelineOutput(output: UnityCliOutput, truncated: boolean, commandId?: string): UnityCliResult {
+	if (truncated) { return failure('invalid_output', 'Pipeline output exceeded the transport bound.', 'Reduce the output size and retry.', output); }
+	// The pinned CLI emits no JSON when these SDK handlers write zero selection records.
+	if (output.exitCode === 0 && !output.stdout.trim() && !output.stderr.trim()
+		&& (commandId === 'gameobject.get_selection' || commandId === 'gameobject.set_selection')) {
+		return { ...output, ok: true, data: [], warnings: [] };
+	}
+	try {
+		const value: unknown = JSON.parse(output.stdout);
+		if (value && typeof value === 'object') {
+			if ('success' in value) { return parseOutput(output, 'command', false, 'json', false); }
+			if (output.exitCode === 0) {
+				// A single SDK selection record is emitted as an object rather than an array.
+				const data = commandId === 'gameobject.get_selection' && 'active' in value && typeof value.active === 'boolean' ? [value] : value;
+				return { ...output, ok: true, data, warnings: [] };
+			}
+		}
+	} catch { /* Native command failures can return a nonzero exit with no JSON. */ }
+	return output.exitCode === 0
+		? failure('invalid_output', 'Pipeline returned an invalid JSON result.', 'Check the exact CLI and Pipeline version.', output)
+		: failure('operation_failed', 'The Pipeline command returned a failure.', 'Inspect the selected Editor and the reviewed command arguments.', output);
+}
+
 /** Shell-free CLI transport. No Editor discovery, installation, or backend fallback. */
 export class UnityCliAdapter {
 	constructor(private readonly configuredPath?: string, private readonly env: NodeJS.ProcessEnv = process.env) {}
 
-	public async probe(options: UnityCliInvocationOptions): Promise<UnityCliResult<{ version: string; expectedVersion: string }>> {
+	public async probe(options: UnityCliInvocationOptions, expectedVersion = UNITY_CLI_EXPECTED_VERSION): Promise<UnityCliResult<{ version: string; expectedVersion: string }>> {
 		const result = await this.invoke('version', [], options);
 		if (!result.ok) { return result; }
 		const version = (result.data as { version?: unknown } | null)?.version;
 		if (typeof version !== 'string' || version.length === 0) {
 			return failure('invalid_output', 'Unity CLI version data is missing.', 'Check the pinned CLI installation.', result);
 		}
-		if (version !== UNITY_CLI_EXPECTED_VERSION) {
+		if (version !== expectedVersion) {
 			return { ...failure('version_mismatch', '', '', result), error: {
-				code: 'version_mismatch', message: 'Expected Unity CLI ' + UNITY_CLI_EXPECTED_VERSION + '; found ' + version + '.',
+				code: 'version_mismatch', message: 'Expected Unity CLI ' + expectedVersion + '; found ' + version + '.',
 				recovery: 'Select the pinned CLI binary; no automatic install or upgrade is performed.',
-				expectedVersion: UNITY_CLI_EXPECTED_VERSION, foundVersion: version
+				expectedVersion, foundVersion: version
 			} };
 		}
-		return { ...result, data: { version, expectedVersion: UNITY_CLI_EXPECTED_VERSION } };
+		return { ...result, data: { version, expectedVersion } };
 	}
 
 	public async build(request: UnityCliBuildRequest, options: UnityCliInvocationOptions): Promise<UnityCliResult> {
@@ -322,7 +346,17 @@ export class UnityCliAdapter {
 		const authStatus = command === 'auth' && args.length === 1 && args[0] === 'status';
 		const pipelineVersions = command === 'pipeline' && args.length === 1 && args[0] === 'list-versions';
 		const pipelineList = command === 'list' && args.length === 2 && args[0] === '--project-path' && args[1].length > 0;
-		const diagnostic = pipelineList || pipelineVersions || (['version', 'doctor'].includes(command) && args.length === 0)
+		const pipelineTarget = command === 'command' && args[0] === '--pid' && /^[1-9]\d{0,9}$/.test(args[1] ?? '');
+		const pipelineCatalog = pipelineTarget && args.length === 8 && args[2] === '--detail' && args[3] === 'full'
+			&& args[4] === '--limit' && args[5] === String(PIPELINE_CATALOG_PAGE_SIZE) && args[6] === '--offset' && /^\d{1,3}$/.test(args[7]);
+		const pipelineReview = pipelineTarget && args[2] === '--timeout' && /^[1-9]\d{0,2}$/.test(args[3] ?? '') ? PIPELINE_COMMAND_REVIEWS.get(args[4]) : undefined;
+		const pipelineRead = pipelineReview?.classification === 'read_only' && (args.length === 5 && args[4] !== 'asset.read_text'
+			|| args.length === 9 && args[4] === 'asset.read_text' && args[5] === '--path' && args[6].startsWith('Assets/')
+			&& args[7] === '--max-bytes' && /^[1-9]\d{0,4}$/.test(args[8]));
+		if (command === 'command' && !pipelineCatalog && !pipelineReview?.parameters) {
+			return failure('policy_refused', 'Pipeline command is outside the reviewed transport.', 'Use the Toolkit Pipeline catalog and a reviewed command.');
+		}
+		const diagnostic = pipelineList || pipelineCatalog || pipelineRead || pipelineVersions || (['version', 'doctor'].includes(command) && args.length === 0)
 			|| (command === 'status' && (args.length === 0 || (args.length === 2 && ['--project-path', '--project', '-p'].includes(args[0]) && args[1].length > 0)));
 		if (options.readOnly !== false && !diagnostic) {
 			return failure('policy_refused', 'Read-only CLI policy refused this invocation.', 'Use an approved diagnostic command and arguments.');
@@ -396,7 +430,7 @@ export class UnityCliAdapter {
 			child.once('exit', (code, exitSignal) => { exited = true; exitCode = code; signal = exitSignal; });
 			child.once('close', (code, exitSignal) => {
 				closed = true; exitCode = code; signal = exitSignal; closeResolve();
-				if (!stopping) { finish(parseOutput(output(), responseCommand, truncated, format, authStatus)); }
+				if (!stopping) { finish(command === 'command' ? parsePipelineOutput(output(), truncated, pipelineReview ? args[4] : undefined) : parseOutput(output(), responseCommand, truncated, format, authStatus)); }
 			});
 		});
 	}

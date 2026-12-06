@@ -3,9 +3,15 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { createHash } = require('crypto');
+const { EventEmitter } = require('events');
+const { PassThrough } = require('stream');
+const childProcess = require('child_process');
 const { PipelineMcpTools, PIPELINE_COMMAND_NAMES } = require('../out/mcp/pipelineMcpTools');
 const { PipelineAudit } = require('../out/core/pipelineAudit');
+const { UnityCliAdapter } = require('../out/core/unityCliAdapter');
 const { ToolRouter } = require('../out/mcp/toolRouter');
+const { PIPELINE_EXECUTION_VERSION, PIPELINE_EXECUTION_CLI, PIPELINE_EXECUTION_SOURCES } = require('../out/core/pipelineCommandPolicy');
 const policy = require('../out/core/pipelinePolicy.json');
 let passed = 0, failed = 0;
 const packageId = 'com.unity.pipeline';
@@ -20,37 +26,207 @@ async function test(name, run) {
  try { await run(); passed++; console.log('PASS ' + name); }
  catch (error) { failed++; console.error('FAIL ' + name + ': ' + error.stack); }
 }
-async function fixture(run) {
+async function fixture(run, modern = false) {
  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-pipeline-provider-'));
  const projectPath = path.join(root, 'project'), auditPath = path.join(root, 'audit.jsonl');
  const packagePath = path.join(projectPath, 'Library', 'PackageCache', packageId + '@reviewed');
+ const pipelineVersion = modern ? PIPELINE_EXECUTION_VERSION : policy.pipelineVersion;
+ const cliVersion = modern ? PIPELINE_EXECUTION_CLI : policy.cliVersion;
+ const originalDigests = { ...PIPELINE_EXECUTION_SOURCES };
  for (const directory of ['Assets', 'ProjectSettings', 'Packages']) fs.mkdirSync(path.join(projectPath, directory), { recursive: true });
  fs.mkdirSync(packagePath, { recursive: true });
  fs.mkdirSync(path.join(root, 'project-sibling'));
  fs.writeFileSync(path.join(projectPath, 'ProjectSettings', 'ProjectVersion.txt'), 'm_EditorVersion: ' + version + '\n');
- json(path.join(projectPath, 'Packages', 'manifest.json'), { dependencies: { [packageId]: policy.pipelineVersion } });
- json(path.join(projectPath, 'Packages', 'packages-lock.json'), { dependencies: { [packageId]: { version: policy.pipelineVersion, depth: 0, source: 'registry', url: 'https://packages.unity.com' } } });
- json(path.join(packagePath, 'package.json'), { name: packageId, version: policy.pipelineVersion });
+ json(path.join(projectPath, 'Packages', 'manifest.json'), { dependencies: { [packageId]: pipelineVersion } });
+ json(path.join(projectPath, 'Packages', 'packages-lock.json'), { dependencies: { [packageId]: { version: pipelineVersion, depth: 0, source: 'registry', url: 'https://packages.unity.com' } } });
+ json(path.join(packagePath, 'package.json'), { name: packageId, version: pipelineVersion });
+ if (modern) {
+  for (const file of Object.keys(originalDigests)) {
+   const evaluated = path.join(packagePath, file);
+   fs.mkdirSync(path.dirname(evaluated), { recursive: true });
+   fs.writeFileSync(evaluated, file);
+   PIPELINE_EXECUTION_SOURCES[file] = createHash('sha256').update(file).digest('hex');
+  }
+ }
  const calls = [], request = { action: 'list', projectPath, editorPid: pid, timeoutMs: 3000 };
  const status = () => ({ count: 1, instances: [{ project: projectPath, version, pid, state: 'ready', port: 7800 }] });
  const listing = () => ({ target: { host: '127.0.0.1', port: 7800 }, count: 3, tools: [tool('read_text_file'), tool('custom_read'), tool('proof_delay')] });
  const adapter = {
-  probe: async options => { calls.push({ command: 'probe', options }); assert.equal(events(auditPath)[0].outcome, 'started'); return ok({ version: policy.cliVersion, expectedVersion: policy.cliVersion }); },
+  probe: async (options, expectedVersion) => { calls.push({ command: 'probe', options }); assert.equal(expectedVersion, cliVersion); assert.equal(events(auditPath)[0].outcome, 'started'); return ok({ version: cliVersion, expectedVersion }); },
   invoke: async (command, args, options) => { calls.push({ command, args, options }); assert.equal(events(auditPath)[0].outcome, 'started'); return ok(command === 'status' ? status() : listing()); }
  };
  const audit = new PipelineAudit(auditPath, PIPELINE_COMMAND_NAMES);
  const provider = new PipelineMcpTools(adapter, audit);
  try { await run({ root, projectPath, packagePath, auditPath, request, status, listing, calls, adapter, audit, provider }); }
- finally { fs.rmSync(root, { recursive: true, force: true }); }
+ finally { Object.assign(PIPELINE_EXECUTION_SOURCES, originalDigests); fs.rmSync(root, { recursive: true, force: true }); }
+}
+function sdkTool(group, name, parameters = [], hints = {}) {
+ return { group, name, command: group + ' ' + name, package: 'Unity.Pipeline.Editor', description: 'Fixture command.',
+  readOnly: true, destructive: false, parameters, schema: JSON.stringify({ type: 'object' }), ...hints };
+}
+function modernAdapter(f, tools, dispatch) {
+ f.adapter.invoke = async (command, args, options) => {
+  f.calls.push({ command, args, options });
+  if (command === 'status') return ok(f.status());
+  assert.equal(command, 'command');
+  assert.deepEqual(args.slice(0, 2), ['--pid', String(pid)]);
+  if (args[2] === '--detail') {
+   const offset = Number(args[7]), page = tools.slice(offset, offset + 50);
+   return ok({ offset, limit: 50, count: page.length, total: tools.length, commands: page });
+  }
+  assert.equal(args[2], '--timeout');
+  return dispatch(args, options);
+ };
 }
 async function main() {
- await test('approved schema exposes only discovery and refused run with required exact target', async () => fixture(async f => {
+ await test('Pipeline schema exposes discovery and reviewed execution with a required exact target', async () => fixture(async f => {
   const definition = f.provider.getTools()[0];
-  assert.equal(definition.name, 'commands'); assert.equal(definition.annotations.readOnlyHint, true);
+  assert.equal(definition.name, 'commands'); assert.equal(definition.annotations.readOnlyHint, false); assert.equal(definition.annotations.destructiveHint, true);
   assert.deepStrictEqual(Object.keys(definition.inputSchema.properties), ['action', 'projectPath', 'editorPid', 'command', 'args', 'dryRun', 'timeoutMs']);
   assert.deepStrictEqual(definition.inputSchema.required, ['action', 'projectPath', 'editorPid']);
   assert.deepStrictEqual(definition.inputSchema.properties.action.enum, ['list', 'run']);
  }));
+ await test('the pinned CLI normalizes zero, one, and multiple selection records only on the reviewed selection commands', async () => {
+  const original = childProcess.spawn;
+  const adapter = new UnityCliAdapter(process.execPath);
+  const item = { active: true, assetPath: 'Assets/owned.txt' };
+  try {
+   for (const [command, output, expected] of [
+    ['gameobject.get_selection','',[]],
+    ['gameobject.set_selection','',[]],
+    ['gameobject.get_selection',JSON.stringify(item),[item]],
+    ['gameobject.get_selection',JSON.stringify([item,{active:false}]),[item,{active:false}]],
+    ['editor.status','',null]
+   ]) {
+    childProcess.spawn = () => {
+     const child=new EventEmitter(); child.stdout=new PassThrough(); child.stderr=new PassThrough();
+     process.nextTick(()=>{child.stdout.end(output);child.stderr.end();child.emit('close',0,null);});
+     return child;
+    };
+    const result=await adapter.invoke('command',['--pid',String(pid),'--timeout','8',command],
+     {timeoutMs:3000,readOnly:command!=='gameobject.set_selection'});
+    if (expected === null) { assert.equal(result.ok,false); assert.equal(result.error.code,'invalid_output'); }
+    else { assert.equal(result.ok,true); assert.deepEqual(result.data,expected); }
+   }
+  } finally { childProcess.spawn = original; }
+ });
+ await test('qualified SDK catalog checks every page, scopes dispatch to the exact PID, and audits the result', async () => fixture(async f => {
+  const rows = [...Array.from({ length: 50 }, (_, i) => sdkTool('custom', 'tool'+i, [], { package: 'Assembly-CSharp' })), sdkTool('editor', 'status')];
+  modernAdapter(f, rows, (args, options) => {
+   assert.deepEqual(args.slice(4), ['editor.status']); assert.equal(options.readOnly,true);
+   return ok({ projectPath:f.projectPath, unityVersion:version });
+  });
+  const listed = payload(await f.provider.handleToolCall('commands',f.request));
+  assert.equal(listed.count,51);
+  assert.equal(listed.commands.filter(command=>command.executionEligible).length,1);
+  assert.equal(listed.commands.at(-1).name,'editor.status');
+  assert.deepEqual(f.calls.filter(call=>call.args?.[2]==='--detail').map(call=>call.args[7]),['0','50']);
+  const result=payload(await f.provider.handleToolCall('commands',{...f.request,action:'run',command:'editor.status'}));
+  assert.equal(result.executed,true);
+  const audited=events(f.auditPath).at(-1);
+  assert.equal(audited.command,'editor.status'); assert.equal(audited.outcome,'success'); assert.equal(audited.editorPid,pid);
+ },true));
+ await test('read-only mode, missing confirmation, and policy escapes refuse modern dispatch before backend traffic', async () => fixture(async f => {
+  const file=path.join(f.projectPath,'Assets','owned.txt');
+  fs.writeFileSync(file,'owned fixture');
+  const router=new ToolRouter(true);
+  router.register(f.provider,'pipeline');
+  const request={...f.request,action:'run'};
+  for (const name of ['commands','pipeline.commands']) {
+   const result=payload(await router.routeToolCall(name,{...request,command:'asset.delete',args:{asset:'Assets/owned.txt',confirm:true}}));
+   assert.equal(result.error.code,'policy_refused'); assert.equal(result.executed,false);
+  }
+  const writable=new PipelineMcpTools(f.adapter,f.audit,false);
+  const unconfirmed=payload(await writable.handleToolCall('commands',{...request,command:'asset.delete',args:{asset:'Assets/owned.txt'}}));
+  assert.equal(unconfirmed.error.code,'confirmation_required');
+  assert.equal(events(f.auditPath).at(-1).code,'confirmation_required');
+  const escape=payload(await writable.handleToolCall('commands',{...request,command:'editor.search',args:{confirm:true}}));
+  assert.equal(escape.error.code,'policy_refused');
+  const dry=payload(await writable.handleToolCall('commands',{...request,command:'asset.delete',args:{asset:'Assets/owned.txt'},dryRun:true}));
+  assert.equal(dry.success,true); assert.equal(dry.executed,false);
+  assert.equal(f.calls.length,0); assert.equal(fs.readFileSync(file,'utf8'),'owned fixture');
+ },true));
+ await test('authoring root changes require confirmation and an existing in-project Assets folder', async () => fixture(async f => {
+  fs.mkdirSync(path.join(f.projectPath,'Assets','Reviewed'));
+  const request={...f.request,action:'run',command:'authoring.set_root'};
+  const writable=new PipelineMcpTools(f.adapter,f.audit,false);
+  for (const [provider,args,code] of [
+   [f.provider,{root:'Assets/Reviewed',confirm:true},'policy_refused'],
+   [writable,{root:'Assets/Reviewed'},'confirmation_required'],
+   [writable,{root:'Assets/../Packages',confirm:true},'invalid_arguments']
+  ]) assert.equal(payload(await provider.handleToolCall('commands',{...request,args})).error.code,code);
+  assert.equal(f.calls.length,0);
+  const rootParam={name:'root',type:'String',required:true,description:'Fixture authoring root.',defaultValue:null};
+  modernAdapter(f,[sdkTool('authoring','set_root',[rootParam],{readOnly:false})],(args,options)=>{
+   assert.deepEqual(args.slice(4),['authoring.set_root','--root','Assets/Reviewed']); assert.equal(options.readOnly,false);
+   return ok({root:'Assets/Reviewed'});
+  });
+  const result=payload(await writable.handleToolCall('commands',{...request,args:{root:'Assets/Reviewed',confirm:true}}));
+  assert.equal(result.executed,true); assert.equal(result.classification,'escape');
+  assert.equal(events(f.auditPath).at(-1).outcome,'success');
+ },true));
+ await test('confirmed deletion refuses an asset replaced at the same path during catalog lookup', async () => fixture(async f => {
+  const asset = 'Assets/owned.txt';
+  const assetPath = path.join(f.projectPath, asset);
+  fs.writeFileSync(assetPath, 'original');
+  const parameter = (name, type, required) => ({ name, type, required, description: name, defaultValue: null });
+  const parameters = [parameter('asset', 'ObjectRef', true), parameter('confirm', 'Boolean', false), parameter('dry-run', 'Boolean', false)];
+  modernAdapter(f, [sdkTool('asset', 'delete', parameters, { readOnly: false, destructive: true })], () => assert.fail('Unexpected deletion'));
+  const invoke = f.adapter.invoke;
+  f.adapter.invoke = async (command, args, options) => {
+   if (command === 'command' && args[2] === '--detail') {
+    fs.renameSync(assetPath, path.join(f.root, 'original.txt'));
+    fs.writeFileSync(assetPath, 'replacement');
+   }
+   return invoke(command, args, options);
+  };
+  const provider = new PipelineMcpTools(f.adapter, f.audit, false);
+  const result = payload(await provider.handleToolCall('commands', { ...f.request, action: 'run', command: 'asset.delete', args: { asset, confirm: true } }));
+  assert.equal(result.error.code, 'invalid_arguments');
+  assert.equal(result.executed, false);
+  assert.equal(f.calls.filter(call => call.args?.[2] === '--timeout').length, 0);
+  assert.equal(fs.readFileSync(assetPath, 'utf8'), 'replacement');
+  assert.equal(events(f.auditPath).at(-1).outcome, 'refused');
+ }, true));
+ await test('Pipeline source provenance refuses a linked parent before opening its files', async () => fixture(async f => {
+  const relative = Object.keys(PIPELINE_EXECUTION_SOURCES)[0];
+  const source = path.join(f.packagePath, relative);
+  const originalDirectory = path.dirname(source);
+  const outside = path.join(f.root, 'outside');
+  fs.renameSync(originalDirectory, outside);
+  fs.symlinkSync(outside, originalDirectory, process.platform === 'win32' ? 'junction' : 'dir');
+  const openSync = fs.openSync;
+  let sourceOpened = false;
+  try {
+   fs.openSync = (file, ...args) => {
+    if (typeof file === 'string' && path.resolve(file) === source) { sourceOpened = true; }
+    return openSync(file, ...args);
+   };
+   const result = payload(await f.provider.handleToolCall('commands', { ...f.request, action: 'run', command: 'editor.status' }));
+   assert.equal(result.error.code, 'provenance_unverified');
+   assert.equal(sourceOpened, false);
+   assert.equal(f.calls.length, 0);
+  } finally { fs.openSync = openSync; }
+ }, true));
+ await test('execution rejects changed source, unverified package origin, and post-dispatch target replacement', async () => fixture(async f => {
+  const request={...f.request,action:'run',command:'editor.status'};
+  const source=Object.keys(PIPELINE_EXECUTION_SOURCES)[0];
+  fs.writeFileSync(path.join(f.packagePath,source),'changed');
+  assert.equal(payload(await f.provider.handleToolCall('commands',request)).error.code,'provenance_unverified');
+  assert.equal(f.calls.length,0);
+  fs.writeFileSync(path.join(f.packagePath,source),source);
+  modernAdapter(f,[sdkTool('editor','status',[],{schema:'{malformed'})],()=>assert.fail('Unexpected dispatch'));
+  assert.equal(payload(await f.provider.handleToolCall('commands',request)).error.code,'invalid_catalog');
+  modernAdapter(f,[sdkTool('editor','status',[],{package:'Assembly-CSharp'})],()=>assert.fail('Unexpected dispatch'));
+  assert.equal(payload(await f.provider.handleToolCall('commands',request)).error.code,'provenance_unverified');
+  let dispatched=false;
+  const current=f.status;
+  f.status=()=>dispatched?{...current(),instances:[{...current().instances[0],pid:pid+1}]}:current();
+  modernAdapter(f,[sdkTool('editor','status')],()=>{dispatched=true;return ok({ projectPath:f.projectPath, unityVersion:version });});
+  const result=payload(await f.provider.handleToolCall('commands',request));
+  assert.equal(result.error.code,'target_unverified'); assert.equal(result.dispatched,true); assert.equal(result.executed,null);
+  assert.equal(events(f.auditPath).at(-1).outcome,'failure');
+ },true));
  await test('runtime list binds exact identity and port, preserves native metadata, and leaves every handler ineligible', async () => fixture(async f => {
   const controller = new AbortController(), progress = [];
   const result = await f.provider.handleToolCall('commands', f.request, { signal: controller.signal, reportProgress: (...args) => progress.push(args) });
@@ -218,7 +394,7 @@ async function main() {
     if (stop === 'abort') controller.abort();
     else now += 25;
    };
-   f.adapter.probe = async options => { const result = await probe(options); await interrupt('probe'); return result; };
+   f.adapter.probe = async (...args) => { const result = await probe(...args); await interrupt('probe'); return result; };
    f.adapter.invoke = async (command, args, options) => {
     const result = await invoke(command, args, options);
     await interrupt(command === 'status' ? (++statusCalls === 1 ? 'status-before' : 'status-after') : command);

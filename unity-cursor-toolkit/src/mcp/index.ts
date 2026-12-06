@@ -37,7 +37,7 @@ export class McpModule implements IModule {
 		const tests = new UnityTestMcpTools(ctx.commandSender, getLinkedProjectPath, new UnityCliTestAdapter(new UnityCliAdapter(cliPath)), isMcpReadOnlyMode());
 		this.toolRouter.register(tests, 'toolkit');
 		ctx.registerToolProvider(tests);
-		const pipeline = new PipelineMcpTools(new UnityCliAdapter(cliPath));
+		const pipeline = new PipelineMcpTools(new UnityCliAdapter(process.env.UNITY_CURSOR_TOOLKIT_PIPELINE_CLI_PATH ?? cliPath), undefined, isMcpReadOnlyMode());
 		this.toolRouter.register(pipeline, 'pipeline');
 		ctx.registerToolProvider(pipeline);
 		this.testCommands = new UnityTestCommands(ctx, tests, getLinkedProjectPath);
