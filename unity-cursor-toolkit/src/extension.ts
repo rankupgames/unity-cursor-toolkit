@@ -39,6 +39,7 @@ import { UnityCliModule } from './unity-cli/index';
 let connection: ConnectionManager;
 let commandSender: CommandSender;
 let moduleLoader: ModuleLoader;
+let viewportModule: ViewportPrototypeModule;
 let statusBar: StatusBarController;
 let pendingEditorLaunch: Promise<UnityEditorLaunchResult> | undefined;
 let ownedEditor: { launch: UnityEditorLaunchResult; version: string; startupDeadline?: number; port?: number } | undefined;
@@ -109,13 +110,14 @@ export function activate(context: vscode.ExtensionContext): void {
 	moduleLoader.register(new MigrationModule());
 	moduleLoader.register(new DebugModule());
 	moduleLoader.register(new RemoteShellModule());
-	moduleLoader.register(new ViewportPrototypeModule(async () => {
+	viewportModule = new ViewportPrototypeModule(async () => {
 		const viewportLaunchPending = viewportRequestedConnection && pendingConnectionAttempt != null
 			&& connection.info.state !== ConnectionState.Connected;
 		if (shouldStopEditorAfterPanelClose(ownedEditor?.launch, getLinkedProjectPath() ?? undefined, viewportLaunchPending)) {
 			await disconnectOwnedEditor();
 		}
-	}));
+	});
+	moduleLoader.register(viewportModule);
 	moduleLoader.register(new UnityCliModule(result => statusBar.setUnityCliStatus(result)));
 
 	context.subscriptions.push(connection, moduleLoader);
@@ -444,8 +446,9 @@ async function connectToLinkedUnityProjectOnce(projectPath: string, generation: 
 async function disconnectOwnedEditor(): Promise<boolean> {
 	if (ownedEditorStop != null) return ownedEditorStop;
 	cancelConnectionRequests();
-	connection?.disconnect();
 	const stopping = Promise.resolve().then(async () => {
+		await viewportModule?.stopEditorStreams();
+		connection?.disconnect();
 		await pendingEditorLaunch?.catch(() => undefined);
 		const session = ownedEditor;
 		if (session == null) return false;

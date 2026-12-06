@@ -1014,25 +1014,35 @@ async function testUnityEditorLauncher() {
 		}
 	});
 
-	await testAsync('closing the final Editor viewport stops its stream before requesting owned Editor shutdown', async () => {
+	await testAsync('Editor viewports show a first frame, stop a timed-out stream, and tear down before owned Editor shutdown', async () => {
+		const { mock } = require('node:test');
 		const originalTreeItem = vscode.TreeItem;
 		const originalColumn = vscode.ViewColumn;
 		const originalTreeView = vscode.window.createTreeView;
 		const originalWebview = vscode.window.createWebviewPanel;
+		const originalExecute = vscode.commands.executeCommand;
 		const commands = new Map();
 		const panels = [];
 		const streamOperations = [];
 		const started = createDeferred();
+		const bridgeReady = createDeferred();
+		const connectionChanged = new MockEventEmitter();
 		let module;
 		try {
+			mock.timers.enable({ apis: ['setTimeout'] });
 			vscode.TreeItem = class {};
 			vscode.ViewColumn = { Beside: 2 };
 			vscode.window.createTreeView = () => ({ dispose() {} });
 			vscode.window.createWebviewPanel = () => {
 				const closed = new MockEventEmitter();
 				const panel = {
+					statuses: [],
 					webview: {
-						postMessage: async () => true,
+						postMessage: async message => {
+							panel.state = { ...message.state };
+							panel.statuses.push(panel.state.status);
+							return true;
+						},
 						onDidReceiveMessage: () => ({ dispose() {} })
 					},
 					onDidDispose: closed.event,
@@ -1043,14 +1053,29 @@ async function testUnityEditorLauncher() {
 			};
 			const { ViewportPrototypeModule } = require(path.join(outDir, 'viewport', 'index'));
 			const { ConnectionState } = require(path.join(outDir, 'core', 'types'));
+			const info = { state: ConnectionState.Disconnected, port: null };
+			vscode.commands.executeCommand = async (id, source) => {
+				assert.strictEqual(id, 'unity-cursor-toolkit.startConnection');
+				assert.strictEqual(source, 'viewport');
+				info.state = ConnectionState.Connecting;
+				connectionChanged.fire(info);
+				await bridgeReady.promise;
+				info.state = ConnectionState.Connected;
+				connectionChanged.fire(info);
+			};
 			module = new ViewportPrototypeModule(async () => streamOperations.push({ action: 'shutdown' }));
 			await module.activate({
 				registerCommand: (id, command) => commands.set(id, command),
 				registerMessageHandler() {},
 				registerStatusBarContributor() {},
-				connectionManager: { info: { state: ConnectionState.Connected }, onStateChanged: () => ({ dispose() {} }) },
+				connectionManager: {
+					info,
+					getVerifiedProjectPath: () => undefined,
+					onStateChanged: connectionChanged.event
+				},
 				commandSender: {
 					async request(_command, { toolName, args }) {
+						if (toolName === 'manage_scene') return { result: { success: true } };
 						assert.strictEqual(toolName, 'viewport_stream');
 						streamOperations.push(args);
 						if (streamOperations.filter(operation => operation.action === 'start').length === 2) started.resolve();
@@ -1060,19 +1085,35 @@ async function testUnityEditorLauncher() {
 			});
 			commands.get('unity-cursor-toolkit.viewport.openSceneView')();
 			commands.get('unity-cursor-toolkit.viewport.openGameView')();
+			mock.timers.tick(0);
+			assert.strictEqual(panels[0].state.status, 'Starting or attaching to Unity Editor');
+			assert.strictEqual(streamOperations.length, 0);
+			bridgeReady.resolve();
 			await started.promise;
-			await panels[0].close();
+			await Promise.resolve();
+			assert.ok(panels[0].statuses.includes('Verifying the Unity Editor bridge'));
+			assert.strictEqual(panels[0].state.status, 'Waiting for the first Unity frame');
+			assert.strictEqual(panels[1].state.status, 'Waiting for the first Unity frame');
+			module.handle({ sessionId: streamOperations[0].sessionId, data: '/9j/2Q==', width: 1, height: 1, sequence: 1 });
+			assert.strictEqual(panels[0].state.frame.sequence, 1);
+			mock.timers.tick(12_000);
 			assert.deepStrictEqual(streamOperations.map(operation => operation.action), ['start', 'start', 'stop']);
+			assert.strictEqual(panels[1].state.errorCode, 'first-frame-timeout');
+			assert.strictEqual(panels[0].state.errorCode, undefined);
 			await panels[1].close();
+			assert.deepStrictEqual(streamOperations.map(operation => operation.action), ['start', 'start', 'stop']);
+			await panels[0].close();
 			assert.deepStrictEqual(streamOperations.map(operation => operation.action), ['start', 'start', 'stop', 'stop', 'shutdown']);
 			assert.deepStrictEqual(streamOperations.slice(2, 4).map(operation => operation.sessionId),
-				streamOperations.slice(0, 2).map(operation => operation.sessionId));
+				[streamOperations[1].sessionId, streamOperations[0].sessionId]);
 		} finally {
 			await module?.deactivate();
+			mock.timers.reset();
 			vscode.TreeItem = originalTreeItem;
 			vscode.ViewColumn = originalColumn;
 			vscode.window.createTreeView = originalTreeView;
 			vscode.window.createWebviewPanel = originalWebview;
+			vscode.commands.executeCommand = originalExecute;
 		}
 	});
 
