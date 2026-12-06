@@ -198,8 +198,9 @@ function main() {
 			"assert(args.includes('BatchMode=yes'));assert(args.includes('StrictHostKeyChecking=yes'));assert(args.includes('ConnectTimeout=5'));",
 			"for(const option of ['UpdateHostKeys=no','CheckHostIP=no','PermitLocalCommand=no','ClearAllForwardings=yes','ForwardAgent=no','ForwardX11=no','Tunnel=no','ControlMaster=no','ControlPath=none','ControlPersist=no','ForkAfterAuthentication=no']){assert(args.includes(option),'Doctor must disable '+option);}",
 			"const encoded=args[args.length-1].split(' ').pop();const script=Buffer.from(encoded,'base64').toString('utf16le');",
-			"calls.push(script.includes('-VersionOnly')?'sidecarversion':script.includes('Test-Path')?'remotepaths':'ssh');",
-			"assert(!/Start-Process|New-Item|license status|license activate|license return|auth logout/.test(script));",
+			"calls.push(script.includes('--showEntitlements')?'license':script.includes('-VersionOnly')?'sidecarversion':script.includes('Test-Path')?'remotepaths':'ssh');",
+			"assert(!/Start-Process|New-Item|--syncEntitlements|--showRemoteEntitlements|license status|license activate|license return|auth logout/.test(script));",
+			"if(calls.at(-1)==='license'){assert(script.includes(\"$start.Arguments = '--showEntitlements --disable-file-watcher'\"));assert(script.includes('Get-AuthenticodeSignature'));}",
 			"const reply=replies.shift();assert(reply,'Unexpected transport call');",
 			"process.nextTick(()=>callback(reply.error?Object.assign(new Error('private transport details'),reply.error):null,",
 			"reply.stdout===undefined?JSON.stringify(reply.data):reply.stdout,reply.stderr||''));};",
@@ -218,22 +219,47 @@ function main() {
 	const reachableReply = { data: { reachable: true, host: 'private-host', key: 'PRIVATE_KEY' } };
 	const pathsReply = { data: { workspace: true, player: true, sidecar: true, ffmpeg: true } };
 	const versionReply = { data: { sidecarVersion: '1.0.0', user: 'private-user' } };
-	function assertDoctorReport(response) {
-		assert.strictEqual(response.code, 1, 'license health is unproved, so the doctor must not report overall success');
+	function assertDoctorReport(response, licenseState = 'unknown', success = false) {
+		assert.strictEqual(response.code, success ? 0 : 1);
 		assert.strictEqual(response.stderr, '');
 		const report = JSON.parse(response.stdout);
 		assert.deepStrictEqual(report.checks.map(check => check.id), ['manifest', 'localpaths', 'ssh', 'remotepaths', 'sidecarversion', 'license']);
-		assert.strictEqual(report.success, false);
+		assert.strictEqual(report.success, success);
 		for (const check of report.checks) {
 			assert(['pass', 'fail'].includes(check.state));
 			assert.match(check.code, /^[a-z_]+$/);
 			assert.strictEqual(typeof check.message, 'string');
 			assert.ok(check.remediation.length > 0);
 		}
-		assert.strictEqual(report.licenseState, 'unknown');
-		assert.strictEqual(report.checks[5].code, 'license_probe_unavailable');
+		assert.strictEqual(report.licenseState, licenseState);
+		assert.strictEqual(report.checks[5].code, { active: 'ok', inactive: 'license_inactive', unknown: 'license_probe_unavailable' }[licenseState]);
+		assert.strictEqual(report.checks[5].state, licenseState === 'active' ? 'pass' : 'fail');
 		return report;
 	}
+	test('doctor reports only verified license states and requires an active license to pass', () => {
+		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-doctor-'));
+		try {
+			writeManifest(tmpDir, createManifest({ unityEditorPath: 'C:\\private-user\\Editor\\Unity.exe' }));
+			const remotePaths = { data: { ...pathsReply.data, editor: true } };
+			for (const [reply, state] of [
+				[{ data: { licenseState: 'active', description: 'PRIVATE_KEY' } }, 'active'],
+				[{ data: { licenseState: 'inactive' } }, 'inactive'],
+				[{ data: { licenseState: 'unknown' } }, 'unknown'],
+				[{ data: { licenseState: 'active PRIVATE_KEY' } }, 'unknown'],
+				[{ error: { killed: true }, data: { licenseState: 'active' }, stderr: 'private-user' }, 'unknown'],
+				[{ stdout: 'PRIVATE_KEY' }, 'unknown']
+			]) {
+				const response = invokeDoctor(tmpDir, [reachableReply, remotePaths, versionReply, reply]);
+				assertDoctorReport(response, state, state === 'active');
+				assert.deepStrictEqual(response.calls, ['ssh', 'remotepaths', 'sidecarversion', 'license']);
+				assert(!response.stdout.includes('PRIVATE_KEY'));
+				assert(!response.stdout.includes('private-user'));
+			}
+			const missingEditor = invokeDoctor(tmpDir, [reachableReply, { data: { ...pathsReply.data, editor: false } }]);
+			assertDoctorReport(missingEditor);
+			assert.deepStrictEqual(missingEditor.calls, ['ssh', 'remotepaths']);
+		} finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
+	});
 	test('doctor reports five passed checks while refusing an unproved license, without leaking private transport fields', () => {
 		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-doctor-'));
 		try {

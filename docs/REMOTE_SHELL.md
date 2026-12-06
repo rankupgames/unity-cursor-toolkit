@@ -246,14 +246,15 @@ not bypass the remote PowerShell execution policy. A replacement script is
 outside this read-only guarantee. The remote sidecar need not exist locally
 when an installed shell app is selected.
 
-License health remains unproved: `licenseState` is `unknown`, the license
-check fails with `license_probe_unavailable`, and doctor exits with code 1.
-The official CLI status path can install or replace its licensing client;
-doctor does not invoke it, activate or return a seat, or sign out. Verify the
-license separately with official tools. This limitation prevents an overall
-healthy result even when the other five checks pass. Detected launch manifest
-and process-spawn failures reference the corresponding doctor check identifiers;
-launch still uses its existing asynchronous process behavior.
+Set `unityEditorPath` to the installed remote Editor executable. Doctor uses
+the Unity-signed licensing client bundled with that Editor to list grants for
+the SSH account. Unity may write its usual local diagnostic log. Doctor
+discards the entitlement details. The state is `active` when the client lists
+the Editor entitlement, `inactive` when it confirms no licenses, and `unknown` when the
+client is unavailable or the output is inconclusive. An `inactive` or `unknown`
+state fails preflight. Doctor never installs a client or changes licensing.
+Launch manifest and process-spawn failures reference the corresponding doctor
+check identifiers.
 
 ### Windows proof runner
 

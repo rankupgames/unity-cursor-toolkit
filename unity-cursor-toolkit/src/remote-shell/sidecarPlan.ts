@@ -175,7 +175,7 @@ function quotePowerShell(value: string): string {
 /** Sidecar identity contract version, independent of extension releases. */
 export const REMOTE_SHELL_SIDECAR_VERSION = '1.0.0';
 
-export function createRemoteShellDoctorPlans(manifest: RemoteShellManifest): { ssh: CommandPlan; remotepaths: CommandPlan; sidecarversion: CommandPlan } {
+export function createRemoteShellDoctorPlans(manifest: RemoteShellManifest): { ssh: CommandPlan; remotepaths: CommandPlan; sidecarversion: CommandPlan; license?: CommandPlan } {
 	const encoded = (script: string): CommandPlan => ({
 		command: 'ssh',
 		args: ['-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=5',
@@ -195,6 +195,47 @@ export function createRemoteShellDoctorPlans(manifest: RemoteShellManifest): { s
 	return {
 		ssh: encoded('[Console]::Write(\'{"reachable":true}\')'),
 		remotepaths: encoded('@{' + checks.join(';') + '} | ConvertTo-Json -Compress'),
-		sidecarversion: encoded('& ' + quotePowerShell(manifest.remoteSidecarPath) + ' -VersionOnly')
+		sidecarversion: encoded('& ' + quotePowerShell(manifest.remoteSidecarPath) + ' -VersionOnly'),
+		license: manifest.unityEditorPath ? encoded(buildUnityLicenseProbe(manifest.unityEditorPath)) : undefined
 	};
+}
+
+function buildUnityLicenseProbe(editorPath: string): string {
+	return String.raw`
+$ProgressPreference = 'SilentlyContinue'
+$licenseState = 'unknown'
+$process = $null
+try {
+    $client = Join-Path (Split-Path -Parent ${quotePowerShell(editorPath)}) 'Data\Resources\Licensing\Client\Unity.Licensing.Client.exe'
+    if (Test-Path -LiteralPath $client -PathType Leaf) {
+        $signature = Get-AuthenticodeSignature -LiteralPath $client
+        if ($signature.Status -eq 'Valid' -and $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -eq 'Unity Technologies SF') {
+            $start = New-Object System.Diagnostics.ProcessStartInfo
+            $start.FileName = $client
+            $start.Arguments = '--showEntitlements --disable-file-watcher'
+            $start.UseShellExecute = $false
+            $start.CreateNoWindow = $true
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            $process = [System.Diagnostics.Process]::Start($start)
+            $output = $process.StandardOutput.ReadToEndAsync()
+            $errors = $process.StandardError.ReadToEndAsync()
+            if (!$process.WaitForExit(4500)) {
+                $process.Kill()
+            } elseif ($process.ExitCode -eq 0 -and $output.Wait(500) -and $errors.Wait(500) -and !$errors.Result.Trim()) {
+                # The client lists only grants for the account running this probe.
+                if ($output.Result -cmatch '(?m)^[ \t]+com\.unity\.editor[ \t]*\r?$') {
+                    $licenseState = 'active'
+                } elseif ($output.Result.Trim() -ceq 'No licenses were found.') {
+                    $licenseState = 'inactive'
+                }
+            }
+        }
+    }
+} catch {
+    $licenseState = 'unknown'
+} finally {
+    if ($process) { $process.Dispose() }
+}
+@{licenseState = $licenseState} | ConvertTo-Json -Compress`;
 }
