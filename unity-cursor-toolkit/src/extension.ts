@@ -15,7 +15,7 @@ import { CommandSender } from './core/commandSender';
 import { ModuleLoader } from './core/moduleLoader';
 import { StatusBarController } from './core/statusBarController';
 import { ConnectionState } from './core/types';
-import { hideUnityEditor, launchOrReuseUnityEditor, matchesUnityProjectInfo, readUnityEditorLaunchFailure, readUnityProjectVersion, UnityEditorLaunchError, UnityEditorLaunchResult } from './core/unityEditorLauncher';
+import { hideUnityEditor, launchOrReuseUnityEditor, matchesUnityProjectInfo, readUnityEditorLaunchFailure, readUnityProjectVersion, requireUnityProjectVersion, UnityEditorLaunchError, UnityEditorLaunchResult } from './core/unityEditorLauncher';
 import {
 	ModuleContext,
 	IMessageHandler,
@@ -253,6 +253,13 @@ async function attemptConnection(isInitialSetup: boolean, generation: number): P
 		abandonConnectionRequest(generation);
 		return;
 	}
+	try {
+		requireUnityProjectVersion(projectPath);
+	} catch (error: unknown) {
+		vscode.window.showErrorMessage(`Failed to prepare Unity Editor: ${formatUnityEditorLaunchError(error)}`);
+		abandonConnectionRequest(generation);
+		return;
+	}
 
 	statusBar.setProjectName(path.basename(projectPath));
 	vscode.window.showInformationMessage(`Connecting to Unity project: ${path.basename(projectPath)}...`);
@@ -337,6 +344,7 @@ async function launchLinkedUnityEditor(projectPath: string, generation: number):
 		return launchOrReuseUnityEditor(projectPath, {
 			editorPathOverride: configuredPath,
 			hideRetryDelaysMs: [],
+			canLaunch: () => isConnectionRequestCurrent(generation),
 			isToolkitResponsive: async () => (await waitForUnityBridge(projectPath, EDITOR_BRIDGE_BOOT_TIMEOUT_MS, generation)) != null
 		});
 	});

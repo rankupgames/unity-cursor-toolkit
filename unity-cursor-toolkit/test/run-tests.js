@@ -1254,7 +1254,7 @@ async function testUnityEditorLauncher() {
 				tempDir: tmpDir,
 				lockRoot: tmpDir,
 				fileExists: candidate => candidate === editorPath || candidate === projectLockPath,
-				readFile: () => '',
+				readFile: () => 'm_EditorVersion: 6000.3.9f1\n',
 				spawnProcess: () => {
 					spawnCalls++;
 					throw new Error('spawn should not be reached when reusing');
@@ -1286,6 +1286,7 @@ async function testUnityEditorLauncher() {
 				platform: 'darwin',
 				tempDir: tmpDir,
 				lockRoot: tmpDir,
+				readFile: () => 'm_EditorVersion: 6000.3.9f1\n',
 				fileExists: () => {
 					throw new Error('reuse must not probe an editor executable');
 				},
@@ -1316,7 +1317,11 @@ async function testUnityEditorLauncher() {
 				lockRoot: tmpDir,
 				forceNewInstance: true,
 				fileExists: candidate => candidate === editorPath,
-				readFile: () => '',
+				readFile: () => 'm_EditorVersion: 6000.3.9f1\n',
+				readInstalledVersion: async candidate => {
+					assert.strictEqual(candidate, editorPath);
+					return '6000.3.9f1';
+				},
 				hideRetryDelaysMs: [],
 				isToolkitResponsive: async () => {
 					handshakeCalls++;
@@ -1354,13 +1359,35 @@ async function testUnityEditorLauncher() {
 					tempDir: tmpDir,
 					lockRoot: tmpDir,
 					fileExists: candidate => candidate === editorPath || candidate === projectLockPath,
-					readFile: () => '',
+					readFile: () => 'm_EditorVersion: 6000.3.9f1\n',
 					isToolkitResponsive: async () => false
 				}),
 				error => error && error.code === 'project-locked' && /Toolkit handshake/.test(error.message)
 			);
 		} finally {
 			fs.rmSync(tmpDir, { recursive: true, force: true });
+		}
+	});
+
+	await testAsync('new editor launch refuses missing, mismatched, and unverified versions before opening the project', async () => {
+		const projectPath = path.join(os.tmpdir(), 'uct-unity-exact-launch-test-project');
+		const editorPath = '/Applications/Unity/Hub/Editor/6000.3.9f1/Unity.app/Contents/MacOS/Unity';
+		const options = {
+			platform: 'darwin',
+			env: {},
+			fileExists: candidate => candidate === editorPath,
+			readFile: () => 'm_EditorVersion: 6000.3.9f1\n',
+			readInstalledVersion: async () => '6000.3.9f1',
+			spawnProcess: () => assert.fail('an unverified or cancelled launch must not open a project')
+		};
+		for (const [override, code] of [
+			[{ readFile: () => '' }, 'project-version-unavailable'],
+			[{ fileExists: () => false }, 'editor-not-found'],
+			[{ readInstalledVersion: async () => '6000.3.10f1' }, 'editor-version-mismatch'],
+			[{ readInstalledVersion: async () => '' }, 'editor-version-unverified'],
+			[{ canLaunch: () => false }, 'launch-cancelled']
+		]) {
+			await assert.rejects(launchOrReuseUnityEditor(projectPath, { ...options, ...override }), { code });
 		}
 	});
 
@@ -1378,6 +1405,8 @@ async function testUnityEditorLauncher() {
 		assert.strictEqual(matchesUnityProjectInfo(projectPath, '6000.3.10f1', response), false);
 		assert.strictEqual(matchesUnityProjectInfo(projectPath, null, response), false);
 		assert.strictEqual(matchesUnityProjectInfo(projectPath, '6000.3.9f1', { result: JSON.stringify(response.result) }), true);
+		assert.strictEqual(matchesUnityProjectInfo(projectPath, '6000.3.9f1', { result: 'pong' }), false);
+		assert.strictEqual(matchesUnityProjectInfo(projectPath, '6000.3.9f1', { result: { projectPath } }), false);
 	});
 
 	test('Unity project_info removes only the trailing Assets directory', () => {
