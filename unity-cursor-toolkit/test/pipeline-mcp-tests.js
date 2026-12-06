@@ -272,7 +272,7 @@ async function main() {
    ['set_time_settings', 'destructive', 'policy_refused'],
    ['set_lighting_settings', 'destructive', 'policy_refused'],
    ['set_navmesh_settings', 'destructive', 'policy_refused'],
-   ['eval', 'escape', 'policy_refused'], ['eval_file', 'escape', 'policy_refused'], ['run_tests', 'escape', 'policy_refused'],
+   ['run_tests', 'escape', 'policy_refused'],
    ['write_text_file', 'escape', 'policy_refused'], ['search', 'escape', 'policy_refused'],
    ['custom_read', 'unknown', 'unknown_command'], ['proof_delay', 'unknown', 'unknown_command'], ['toString', 'unknown', 'unknown_command']
   ];
@@ -286,6 +286,42 @@ async function main() {
   }
   assert.equal(f.calls.length, 0); assert.ok(!fs.readFileSync(f.auditPath, 'utf8').includes('provider-private-secret'));
  }));
+ for (const command of ['eval', 'eval_file', 'script.eval', 'script.run']) await test('read-only Pipeline refuses ' + command + ' before any CLI traffic', async () => {
+  for (const modern of [false, true]) await fixture(async f => {
+   const router = new ToolRouter(true);
+   router.register(f.provider, 'pipeline');
+   for (const name of ['pipeline.commands', 'commands']) for (const dryRun of [false, true]) {
+    const result = await router.routeToolCall(name, { ...f.request, action: 'run', command, dryRun });
+    const response = payload(result);
+    assert.equal(result.isError, true);
+    assert.equal(response.executed, false);
+    assert.equal(response.error.code, modern && !command.startsWith('script.') ? 'unknown_command' : 'policy_refused');
+    for (const detail of [command, 'pipeline.commands', 'origin pipeline', 'UNITY_CURSOR_TOOLKIT_MCP_READ_ONLY=1']) {
+     assert.ok(response.error.message.includes(detail));
+    }
+    const audited = events(f.auditPath).at(-1);
+    assert.equal(audited.outcome, 'refused');
+    assert.equal(audited.action, dryRun ? 'plan' : 'run');
+   }
+   assert.deepEqual(f.calls, []);
+  }, modern);
+ });
+ await test('read-only Pipeline previews a reviewed selection change without touching the CLI', async () => fixture(async f => {
+  const router = new ToolRouter(true);
+  router.register(f.provider, 'pipeline');
+  const command = 'gameobject.set_selection';
+  const request = { ...f.request, action: 'run', command };
+  const refused = payload(await router.routeToolCall('pipeline.commands', request));
+  assert.equal(refused.error.code, 'policy_refused');
+  assert.ok(refused.error.message.includes(command));
+  const plan = payload(await router.routeToolCall('pipeline.commands', { ...request, dryRun: true }));
+  assert.equal(plan.success, true);
+  assert.equal(plan.command, command);
+  assert.equal(plan.executed, false);
+  assert.equal(plan.targetVerified, false);
+  assert.equal(events(f.auditPath).at(-1).action, 'plan');
+  assert.deepEqual(f.calls, []);
+ }, true));
  await test('local dryRun discovery plans without asserting a live target or spawning CLI', async () => fixture(async f => {
   const value = payload(await f.provider.handleToolCall('commands', { ...f.request, dryRun: true }));
   assert.equal(value.success, true); assert.equal(value.executed, false); assert.equal(value.targetVerified, false);

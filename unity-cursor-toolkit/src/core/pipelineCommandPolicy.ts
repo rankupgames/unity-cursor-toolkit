@@ -35,7 +35,9 @@ export const PIPELINE_COMMAND_REVIEWS = new Map<string, PipelineCommandReview>([
 	['asset.delete', { classification: 'destructive', parameters: [['asset', 'ObjectRef', true], ['confirm', 'Boolean', false], ['dry-run', 'Boolean', false]] }],
 	['authoring.set_root', { classification: 'escape', parameters: [['root', 'String', true]] }],
 	['asset.write_text', { classification: 'escape' }],
-	['editor.search', { classification: 'escape' }]
+	['editor.search', { classification: 'escape' }],
+	['script.eval', { classification: 'escape' }],
+	['script.run', { classification: 'escape' }]
 ]);
 
 export function samePipelinePath(left: string, right: string): boolean {

@@ -23,12 +23,11 @@ import { EditorRecoveryMonitor } from './editorRecoveryMonitor';
 import { focusUnityEditor } from '../core/unityEditorFocus';
 import { SessionJournalWatcher } from './sessionJournal';
 import { SessionMonitorTools } from './sessionMonitorTools';
-import { isMcpReadOnlyMode } from './toolMetadata';
+import { isMcpReadOnlyMode, MCP_READ_ONLY_ENV } from './toolMetadata';
 import type { ToolCallContext, ToolDefinition, ToolResult } from '../core/interfaces';
 
 const PROTOCOL_VERSION = '2025-06-18';
 const SERVER_NAME = 'unity-cursor-toolkit';
-const READ_ONLY_ENV = 'UNITY_CURSOR_TOOLKIT_MCP_READ_ONLY';
 
 interface JsonRpcRequest {
 	readonly jsonrpc?: string;
@@ -397,7 +396,7 @@ function buildInitializeResult(tools: readonly ToolDefinition[], readOnly: boole
 		instructions: [
 			'Unity Cursor Toolkit exposes Unity Editor tools for AI agents.',
 			'Connect Unity first by installing com.rankupgames.unity-cursor-toolkit and opening the project in Unity.',
-			`Read-only mode is ${readOnly ? 'enabled' : 'disabled'} via ${READ_ONLY_ENV}.`,
+			`Read-only mode is ${readOnly ? 'enabled' : 'disabled'} via ${MCP_READ_ONLY_ENV}.`,
 			'Use toolkit.project_info, toolkit.read_console, and toolkit.manage_scene/getHierarchy before mutating a scene. Bare toolkit names remain aliases; tool and result _meta identify the origin.',
 			'Use unity_context action=scan to refresh .umetacontext/index.json, then query/read/summary to avoid broad Unity asset fetches.',
 			'Use profiler_snapshot action=current for session artifacts, then readConsoleTranscript with the returned session id when the compact console timeline is needed.',

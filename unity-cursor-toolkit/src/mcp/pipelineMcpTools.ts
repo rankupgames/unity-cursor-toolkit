@@ -9,6 +9,7 @@ import { PipelineAudit, PipelineAuditError, normalizePipelineNativeCode } from '
 import type { PipelineAuditClassification, PipelineAuditCompletion } from '../core/pipelineAudit';
 import { PIPELINE_CATALOG_PAGE_SIZE, PIPELINE_COMMAND_REVIEWS, PIPELINE_EXECUTION_CLI, PIPELINE_EXECUTION_SOURCES,
 	PIPELINE_EXECUTION_VERSION, PIPELINE_SDK_ASSEMBLY, pipelineCommandArguments, pipelineDeletionIdentity, samePipelinePath } from '../core/pipelineCommandPolicy';
+import { readOnlyRefusalMessage } from './toolMetadata';
 import policy = require('../core/pipelinePolicy.json');
 
 export const PIPELINE_COMMAND_NAMES = [...policy.commands.map(command => command.name), ...PIPELINE_COMMAND_REVIEWS.keys()];
@@ -259,22 +260,24 @@ export class PipelineMcpTools implements IToolProvider {
 		const modern = local.pipelineVersion === PIPELINE_EXECUTION_VERSION;
 		const details = { action: args.action, dryRun: args.dryRun === true, projectPath: local.projectPath,
 			editorPid: args.editorPid, editorVersion: local.editorVersion, cliVersion: local.cliVersion, pipelineVersion: local.pipelineVersion };
-		if (args.action === 'run' && !modern) {
-			const risk = classification(args.command), code = risk === 'unknown' ? 'unknown_command' : risk === 'read_only' ? 'provenance_unverified' : 'policy_refused';
-			return { ...refuse(code, risk === 'read_only' ? 'The pinned catalog does not attest the selected handler. Execution is disabled.'
-				: risk === 'unknown' ? 'This command has no reviewed SDK classification.' : 'This reviewed command class is refused by Pipeline policy.',
-				{ ...details, command: args.command, classification: risk, targetVerified: false }) };
-		}
 		const command = args.action === 'run' ? args.command as string : undefined;
+		const readOnlyReason = command && this.readOnly ? readOnlyRefusalMessage(`pipeline.commands / ${command}`, 'pipeline') : undefined;
+		if (args.action === 'run' && !modern) {
+			const risk = classification(command), code = risk === 'unknown' ? 'unknown_command' : risk === 'read_only' ? 'provenance_unverified' : 'policy_refused';
+			return { ...refuse(code, risk === 'read_only' ? 'The pinned catalog does not attest the selected handler. Execution is disabled.'
+				: readOnlyReason ?? (risk === 'unknown' ? 'This command has no reviewed SDK classification.' : 'This reviewed command class is refused by Pipeline policy.'),
+				{ ...details, command, classification: risk, targetVerified: false }) };
+		}
 		const commandArgs = object(args.args) ?? {};
 		const review = command === undefined ? undefined : PIPELINE_COMMAND_REVIEWS.get(command);
 		let nativeArgs: string[] | undefined;
 		let deletionIdentity: string | undefined;
 		if (command !== undefined) {
 			const scoped = { ...details, command, classification: review?.classification ?? 'unknown', targetVerified: false };
-			if (!review) { return refuse('unknown_command', 'This command has no reviewed SDK classification.', scoped); }
-			if (!review.parameters || (this.readOnly && review.classification !== 'read_only')) {
-				return refuse('policy_refused', 'Pipeline policy refused this command class.', scoped);
+			if (!review) { return refuse('unknown_command', readOnlyReason ?? 'This command has no reviewed SDK classification.', scoped); }
+			const mutatingPlan = args.dryRun === true && review.classification === 'mutating';
+			if (!review.parameters || (this.readOnly && review.classification !== 'read_only' && !mutatingPlan)) {
+				return refuse('policy_refused', readOnlyReason ?? 'Pipeline policy refused this command class.', scoped);
 			}
 			if (!local.verifiedSources) { return refuse('provenance_unverified', 'The resolved Pipeline sources do not match the reviewed execution pin.', scoped); }
 			if ((review.classification === 'destructive' || review.classification === 'escape') && args.dryRun !== true && commandArgs.confirm !== true) {
