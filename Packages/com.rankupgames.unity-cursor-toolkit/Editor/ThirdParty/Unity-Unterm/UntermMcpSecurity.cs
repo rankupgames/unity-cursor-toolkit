@@ -160,7 +160,7 @@ namespace Unterm.Editor
                 case "unity_capture":
                 case "unity_find":
                     return UntermToolRisk.ReadOnly;
-                case "unity_execute_code":
+                case UntermExecuteCodeTools.ToolName:
                     return UntermToolRisk.Dangerous;
                 default:
                     return UntermToolRisk.Unclassified;
@@ -187,8 +187,13 @@ namespace Unterm.Editor
         /// <summary>Authorize one call using this project's policy and a one-shot prompt when required.</summary>
         public static bool TryAuthorize(string toolName, JObject args, out string error)
         {
+            bool arbitraryCSharp = toolName == UntermExecuteCodeTools.ToolName;
+            if (arbitraryCSharp && !UntermRuntimeCapabilities.CanExecuteDynamicCode)
+            {
+                error = UntermExecuteCodeTools.RuntimeUnavailableMessage;
+                return false;
+            }
             UntermToolRisk risk = Classify(toolName, args);
-            bool arbitraryCSharp = toolName == "unity_execute_code";
             UntermMcpAuthorization authorization = ResolveAuthorization(
                 Enabled,
                 AccessPolicy,

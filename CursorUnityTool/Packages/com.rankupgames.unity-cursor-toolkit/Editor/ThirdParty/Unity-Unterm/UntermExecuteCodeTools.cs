@@ -26,10 +26,13 @@ namespace Unterm.Editor
     /// </summary>
     internal sealed class UntermExecuteCodeTools : IUntermToolGroup
     {
+        internal const string ToolName = "unity_execute_code";
+        internal const string RuntimeUnavailableMessage = "capability_unavailable: dynamic C# execution requires the Mono runtime. Use Unity script reload.";
+
         public void Register(UntermToolSink t)
         {
             t.Add(
-                "unity_execute_code",
+                ToolName,
                 "Compile and run a C# snippet in the editor (Roslyn, in-memory; immediate, no reload). " +
                 "code = the body of `object Run()` — use `return <value>;` and Debug.Log(...). " +
                 "usings for System/Linq/Collections/UnityEngine/UnityEditor are provided.",
@@ -41,6 +44,9 @@ namespace Unterm.Editor
                     string code = (string)args["code"];
                     if (string.IsNullOrWhiteSpace(code))
                         return new { ok = false, error = "code required" };
+
+                    if (!UntermRuntimeCapabilities.CanExecuteDynamicCode)
+                        return new { ok = false, error = RuntimeUnavailableMessage };
 
                     string source =
                         "using System;\n" +
@@ -102,7 +108,13 @@ namespace Unterm.Editor
             var refs = new List<MetadataReference>();
             void AddType(Type ty)
             {
-                try { refs.Add(MetadataReference.CreateFromFile(ty.Assembly.Location)); } catch (Exception e) { UntermLog.WarnOnce("executeCode.addType", e); }
+                try
+                {
+                    string location = ty.Assembly.Location;
+                    if (!string.IsNullOrEmpty(location) && File.Exists(location))
+                        refs.Add(MetadataReference.CreateFromFile(location));
+                }
+                catch (Exception e) { UntermLog.WarnOnce("executeCode.addType", e); }
             }
             AddType(typeof(object));
             AddType(typeof(Enumerable));
@@ -114,7 +126,7 @@ namespace Unterm.Editor
 
             try
             {
-                var ns = AppDomain.CurrentDomain.GetAssemblies()
+                var ns = UntermRuntimeCapabilities.GetLoadedAssemblies()
                     .FirstOrDefault(a => a.GetName().Name == "netstandard");
                 if (ns != null && !string.IsNullOrEmpty(ns.Location))
                     refs.Add(MetadataReference.CreateFromFile(ns.Location));

@@ -14,11 +14,11 @@ const smokeVendorRoot = path.join(smokePackageRoot, vendorRelativePath);
 const manifestFileName = 'VENDOR.json';
 const expectedUpstreamBaseCommit = '6edd1a37d660ff56734471637b5c9b954e24ae08';
 const expectedPackageReleaseCommit = '6bfad363d68069930012fc068bed5a7038ecc296';
-const expectedSourceCommit = '7caf244b213b62d95d2d76ad480d22c31778994b';
+const expectedSourceCommit = 'b266da154ddd900315ce96dbcb6c83bdd60ef3a3';
 const expectedSourceRef = 'refs/heads/main';
 const expectedBuildWorkflow = 'https://github.com/rankupgames/Unity-Unterm/actions/workflows/split-upm.yml';
 const expectedLicenseHash = '5eadd917298382489f3a1d97bdd2befed92564bf163b642309f31ed21aff7383';
-const expectedThirdPartyNoticesHash = '6ee517c20de6d83263c67fe6727ff4ef15e482feb343742f9dd7b0744b615234';
+const expectedThirdPartyNoticesHash = '224965bcf82bb1cd22c4221c9f41640fa814e8e2b7e2e0dee0b53f2cb4c18ce2';
 const expectedRoslynNoticeHash = 'f8f25b9c793067178b41d736f9aa6f9a97265d02e2677d4ca9f48fce8f994814';
 const expectedPrecompiledReferences = [
 	'Microsoft.CodeAnalysis.CSharp.dll',
