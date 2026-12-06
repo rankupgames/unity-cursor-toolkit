@@ -165,6 +165,49 @@ async function main() {
   assert.equal(result.executed,true); assert.equal(result.classification,'escape');
   assert.equal(events(f.auditPath).at(-1).outcome,'success');
  },true));
+ await test('confirmed deletion refuses an asset replaced at the same path during catalog lookup', async () => fixture(async f => {
+  const asset = 'Assets/owned.txt';
+  const assetPath = path.join(f.projectPath, asset);
+  fs.writeFileSync(assetPath, 'original');
+  const parameter = (name, type, required) => ({ name, type, required, description: name, defaultValue: null });
+  const parameters = [parameter('asset', 'ObjectRef', true), parameter('confirm', 'Boolean', false), parameter('dry-run', 'Boolean', false)];
+  modernAdapter(f, [sdkTool('asset', 'delete', parameters, { readOnly: false, destructive: true })], () => assert.fail('Unexpected deletion'));
+  const invoke = f.adapter.invoke;
+  f.adapter.invoke = async (command, args, options) => {
+   if (command === 'command' && args[2] === '--detail') {
+    fs.renameSync(assetPath, path.join(f.root, 'original.txt'));
+    fs.writeFileSync(assetPath, 'replacement');
+   }
+   return invoke(command, args, options);
+  };
+  const provider = new PipelineMcpTools(f.adapter, f.audit, false);
+  const result = payload(await provider.handleToolCall('commands', { ...f.request, action: 'run', command: 'asset.delete', args: { asset, confirm: true } }));
+  assert.equal(result.error.code, 'invalid_arguments');
+  assert.equal(result.executed, false);
+  assert.equal(f.calls.filter(call => call.args?.[2] === '--timeout').length, 0);
+  assert.equal(fs.readFileSync(assetPath, 'utf8'), 'replacement');
+  assert.equal(events(f.auditPath).at(-1).outcome, 'refused');
+ }, true));
+ await test('Pipeline source provenance refuses a linked parent before opening its files', async () => fixture(async f => {
+  const relative = Object.keys(PIPELINE_EXECUTION_SOURCES)[0];
+  const source = path.join(f.packagePath, relative);
+  const originalDirectory = path.dirname(source);
+  const outside = path.join(f.root, 'outside');
+  fs.renameSync(originalDirectory, outside);
+  fs.symlinkSync(outside, originalDirectory, process.platform === 'win32' ? 'junction' : 'dir');
+  const openSync = fs.openSync;
+  let sourceOpened = false;
+  try {
+   fs.openSync = (file, ...args) => {
+    if (typeof file === 'string' && path.resolve(file) === source) { sourceOpened = true; }
+    return openSync(file, ...args);
+   };
+   const result = payload(await f.provider.handleToolCall('commands', { ...f.request, action: 'run', command: 'editor.status' }));
+   assert.equal(result.error.code, 'provenance_unverified');
+   assert.equal(sourceOpened, false);
+   assert.equal(f.calls.length, 0);
+  } finally { fs.openSync = openSync; }
+ }, true));
  await test('execution rejects changed source, unverified package origin, and post-dispatch target replacement', async () => fixture(async f => {
   const request={...f.request,action:'run',command:'editor.status'};
   const source=Object.keys(PIPELINE_EXECUTION_SOURCES)[0];

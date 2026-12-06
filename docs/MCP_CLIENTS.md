@@ -89,6 +89,9 @@ clears the selection with no arguments. `asset.delete` accepts a regular
 `Assets/` file as `args.asset`. `authoring.set_root` accepts an existing
 subfolder of `Assets/` as `args.root`. Both require `args.confirm: true`.
 Use `dryRun: true` to preview the checks without contacting the Editor.
+Deletion checks that the file is unchanged at the end of preflight. The
+Editor then deletes by path, so avoid editing or replacing the asset while
+deletion is running.
 
 Read-only mode permits only reviewed reads. Unknown commands and unapproved
 policy-escape commands are refused. If a command is dispatched

@@ -4,11 +4,11 @@ import { createHash } from 'crypto';
 import type { IToolProvider, ToolCallContext, ToolDefinition, ToolResult } from '../core/interfaces';
 import { UnityCliAdapter } from '../core/unityCliAdapter';
 import type { UnityCliResult } from '../core/unityCliAdapter';
-import { readUnityProjectVersion } from '../core/unityEditorLauncher';
+import { parseUnityProjectVersion } from '../core/unityEditorLauncher';
 import { PipelineAudit, PipelineAuditError, normalizePipelineNativeCode } from '../core/pipelineAudit';
 import type { PipelineAuditClassification, PipelineAuditCompletion } from '../core/pipelineAudit';
 import { PIPELINE_CATALOG_PAGE_SIZE, PIPELINE_COMMAND_REVIEWS, PIPELINE_EXECUTION_CLI, PIPELINE_EXECUTION_SOURCES,
-	PIPELINE_EXECUTION_VERSION, PIPELINE_SDK_ASSEMBLY, pipelineCommandArguments, samePipelinePath } from '../core/pipelineCommandPolicy';
+	PIPELINE_EXECUTION_VERSION, PIPELINE_SDK_ASSEMBLY, pipelineCommandArguments, pipelineDeletionIdentity, samePipelinePath } from '../core/pipelineCommandPolicy';
 import policy = require('../core/pipelinePolicy.json');
 
 export const PIPELINE_COMMAND_NAMES = [...policy.commands.map(command => command.name), ...PIPELINE_COMMAND_REVIEWS.keys()];
@@ -36,15 +36,35 @@ function refuse(code: string, message: string, details: ObjectValue = {}): Pipel
 		error: { code, message } }), outcome: 'refused', code };
 }
 function readBounded(file: string): string {
-	const stat = fs.statSync(file);
-	if (!stat.isFile() || stat.size > MAX_BYTES) { throw new Error('Invalid metadata'); }
-	return fs.readFileSync(file, 'utf8');
+	const namedFile = () => {
+		const stat = fs.lstatSync(file, { bigint: true });
+		if (!stat.isFile() || stat.nlink !== 1n || stat.size > BigInt(MAX_BYTES) || !samePipelinePath(fs.realpathSync(file), file)) {
+			throw new Error('Invalid metadata');
+		}
+		return stat;
+	};
+	const before = namedFile();
+	const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
+	try {
+		const sameFile = (stat: fs.BigIntStats) => stat.isFile() && stat.nlink === 1n && stat.dev === before.dev && stat.ino === before.ino
+			&& stat.size === before.size && stat.mtimeNs === before.mtimeNs && stat.ctimeNs === before.ctimeNs;
+		if (!sameFile(fs.fstatSync(fd, { bigint: true })) || !sameFile(namedFile())) { throw new Error('Metadata changed'); }
+		const bytes = Buffer.alloc(Number(before.size) + 1);
+		let length = 0;
+		while (length < bytes.length) {
+			const read = fs.readSync(fd, bytes, length, bytes.length - length, length);
+			if (read === 0) { break; }
+			length += read;
+		}
+		if (length !== Number(before.size) || !sameFile(namedFile())) { throw new Error('Metadata changed'); }
+		return bytes.toString('utf8', 0, length);
+	} finally { fs.closeSync(fd); }
 }
 function metadata(projectPath: string): Metadata {
 	const root = fs.realpathSync(projectPath);
 	if (!fs.statSync(path.join(root, 'Assets')).isDirectory()) { throw new Error('Invalid project'); }
 	const versionText = readBounded(path.join(root, 'ProjectSettings', 'ProjectVersion.txt'));
-	const editorVersion = readUnityProjectVersion(root);
+	const editorVersion = parseUnityProjectVersion(versionText);
 	if (!editorVersion || Number(editorVersion.split('.')[0]) < 6000) { throw new Error('Invalid Editor version'); }
 	const manifestText = readBounded(path.join(root, 'Packages', 'manifest.json'));
 	const lockText = readBounded(path.join(root, 'Packages', 'packages-lock.json'));
@@ -74,7 +94,7 @@ function metadata(projectPath: string): Metadata {
 					const file = path.join(matches[0].directory, relative);
 					const source = readBounded(file);
 					fingerprint.update(source);
-					return samePipelinePath(fs.realpathSync(file), file) && createHash('sha256').update(source).digest('hex') === sha256;
+					return createHash('sha256').update(source).digest('hex') === sha256;
 				});
 		} catch { verifiedSources = false; }
 	}
@@ -249,6 +269,7 @@ export class PipelineMcpTools implements IToolProvider {
 		const commandArgs = object(args.args) ?? {};
 		const review = command === undefined ? undefined : PIPELINE_COMMAND_REVIEWS.get(command);
 		let nativeArgs: string[] | undefined;
+		let deletionIdentity: string | undefined;
 		if (command !== undefined) {
 			const scoped = { ...details, command, classification: review?.classification ?? 'unknown', targetVerified: false };
 			if (!review) { return refuse('unknown_command', 'This command has no reviewed SDK classification.', scoped); }
@@ -258,6 +279,11 @@ export class PipelineMcpTools implements IToolProvider {
 			if (!local.verifiedSources) { return refuse('provenance_unverified', 'The resolved Pipeline sources do not match the reviewed execution pin.', scoped); }
 			if ((review.classification === 'destructive' || review.classification === 'escape') && args.dryRun !== true && commandArgs.confirm !== true) {
 				return refuse('confirmation_required', 'This command requires explicit args.confirm=true after reviewing a dry run.', scoped);
+			}
+			if (command === 'asset.delete') {
+				const identity = pipelineDeletionIdentity(local.projectPath, commandArgs.asset);
+				if (!identity) { return refuse('invalid_arguments', 'Provide a regular asset file inside this project.', scoped); }
+				deletionIdentity = identity;
 			}
 			const validated = pipelineCommandArguments(command, commandArgs, local.projectPath);
 			if (!validated) { return refuse('invalid_arguments', 'Provide exactly the reviewed arguments and a valid asset path inside this project.', scoped); }
@@ -334,7 +360,8 @@ export class PipelineMcpTools implements IToolProvider {
 			const selected = tools.find(tool => tool.name === command);
 			const scoped = { ...details, command, classification: review.classification, targetVerified: true };
 			if (selected?.executionEligible !== true) { return refuse('provenance_unverified', 'The live catalog did not match the reviewed first-party command.', scoped); }
-			if (JSON.stringify(pipelineCommandArguments(command, commandArgs, local.projectPath)) !== JSON.stringify(nativeArgs)) {
+			if (JSON.stringify(pipelineCommandArguments(command, commandArgs, local.projectPath)) !== JSON.stringify(nativeArgs)
+				|| (deletionIdentity !== undefined && pipelineDeletionIdentity(local.projectPath, commandArgs.asset) !== deletionIdentity)) {
 				return refuse('invalid_arguments', 'The command arguments or selected asset changed before execution.', scoped);
 			}
 			const nativeOptions = options();

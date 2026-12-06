@@ -43,14 +43,24 @@ export function samePipelinePath(left: string, right: string): boolean {
 }
 
 /** Keep authored paths inside the verified project, without symlinks or junctions. */
-function verifiedAsset(projectPath: string, value: unknown, directory = false): value is string {
+function assetStat(projectPath: string, value: unknown, directory = false): fs.BigIntStats | null {
 	if (typeof value !== 'string' || value.length > 512 || !value.startsWith('Assets/')
-		|| /[\x00-\x1f\\:<>"*?|]/.test(value) || value.split('/').some(part => !part || /[. ]$/.test(part))) { return false; }
+		|| /[\x00-\x1f\\:<>"*?|]/.test(value) || value.split('/').some(part => !part || /[. ]$/.test(part))) { return null; }
 	try {
 		const expected = path.join(projectPath, ...value.split('/'));
-		const stat = fs.statSync(expected);
-		return samePipelinePath(fs.realpathSync(expected), expected) && (directory ? stat.isDirectory() : stat.isFile() && stat.nlink === 1);
-	} catch { return false; }
+		const stat = fs.lstatSync(expected, { bigint: true });
+		return samePipelinePath(fs.realpathSync(expected), expected) && (directory ? stat.isDirectory() : stat.isFile() && stat.nlink === 1n)
+			? stat : null;
+	} catch { return null; }
+}
+
+function verifiedAsset(projectPath: string, value: unknown, directory = false): value is string {
+	return assetStat(projectPath, value, directory) !== null;
+}
+
+export function pipelineDeletionIdentity(projectPath: string, asset: unknown): string | null {
+	const stat = assetStat(projectPath, asset);
+	return stat ? [stat.dev, stat.ino, stat.birthtimeNs, stat.mtimeNs, stat.ctimeNs, stat.size].join(':') : null;
 }
 
 /** Build only literal arguments for reviewed handlers. An empty array is a valid selection clear. */
