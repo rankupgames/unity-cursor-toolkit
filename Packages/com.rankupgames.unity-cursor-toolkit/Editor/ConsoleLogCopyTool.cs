@@ -10,7 +10,7 @@
 
 #if UNITY_EDITOR
 using UnityEditor;
-#if UNITY_2021_1_OR_NEWER
+#if UNITY_6000_3_OR_NEWER
 using UnityEditor.Toolbars;
 #endif
 
@@ -30,7 +30,7 @@ public static class ConsoleLogCopyTool
 	/// Uses MainToolbarButton with MainToolbarContent for native Unity toolbar rendering.
 	/// </summary>
 	/// <returns>A MainToolbarButton configured with clipboard icon and snapshot copy action.</returns>
-#if UNITY_2021_1_OR_NEWER
+#if UNITY_6000_3_OR_NEWER
 	[MainToolbarElement("UnityCursorToolkit/CopyConsoleLogs", defaultDockPosition = MainToolbarDockPosition.Right)]
 	static MainToolbarButton CreateMainToolbarCopyLogsButton()
 	{
