@@ -11,6 +11,7 @@
 import * as net from 'net';
 import * as path from 'path';
 import type { ICommandSender } from '../core/interfaces';
+import { matchesUnityProjectInfo } from '../core/unityEditorLauncher';
 
 const DEFAULT_PORTS = [55500, 55501, 55502, 55503, 55504] as const;
 const CONNECT_TIMEOUT_MS = 2_000;
@@ -46,6 +47,7 @@ export class StandaloneUnityConnection implements ICommandSender {
 	constructor(
 		ports: readonly number[] = parsePorts(process.env.UNITY_CURSOR_TOOLKIT_MCP_PORTS),
 		private readonly projectRoot = process.env.UNITY_CURSOR_TOOLKIT_PROJECT_PATH,
+		private readonly expectedEditor?: { pid: number; version: string; isAlive: () => boolean },
 	) {
 		this.ports = ports;
 	}
@@ -70,7 +72,7 @@ export class StandaloneUnityConnection implements ICommandSender {
 
 	public async request(command: string, payload?: Record<string, unknown>): Promise<Record<string, unknown> | null> {
 		const connected = await this.ensureConnected();
-		if (connected === false || this.socket == null || this.socket.writable === false) {
+		if (connected === false || this.socket == null || this.socket.writable === false || this.expectedEditor?.isAlive() === false) {
 			return null;
 		}
 
@@ -95,7 +97,7 @@ export class StandaloneUnityConnection implements ICommandSender {
 
 	private async sendAsync(command: string, payload?: Record<string, unknown>): Promise<void> {
 		const connected = await this.ensureConnected();
-		if (connected === false || this.socket == null || this.socket.writable === false) {
+		if (connected === false || this.socket == null || this.socket.writable === false || this.expectedEditor?.isAlive() === false) {
 			return;
 		}
 
@@ -199,8 +201,10 @@ export class StandaloneUnityConnection implements ICommandSender {
 						socket.write(JSON.stringify({ command: 'mcpToolCall', toolName: 'project_info', args: {}, _requestId: PROJECT_ATTACH_REQUEST_ID }) + '\n');
 					} else if (response?._requestId === PROJECT_ATTACH_REQUEST_ID) {
 						const result = typeof response.result === 'string' ? parseJsonObject(response.result) : response.result as Record<string, unknown> | undefined;
-						const matches = response.error !== true && typeof result?.projectPath === 'string' &&
-							path.resolve(result.projectPath) === projectRoot;
+						const matches = this.expectedEditor == null
+							? response.error !== true && typeof result?.projectPath === 'string' && path.resolve(result.projectPath) === projectRoot
+							: projectRoot != null && this.expectedEditor.isAlive()
+								&& matchesUnityProjectInfo(projectRoot, this.expectedEditor.version, response, this.expectedEditor.pid);
 						settle(matches ? buffer : null);
 						return;
 					}

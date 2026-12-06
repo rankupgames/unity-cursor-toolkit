@@ -936,6 +936,145 @@ async function testUnityEditorLauncher() {
 		readUnityEditorLaunchFailure,
 		matchesUnityProjectInfo
 	} = require(path.join(outDir, 'core', 'unityEditorLauncher'));
+	const { shouldStopEditorAfterPanelClose, stopOwnedUnityEditor } = require(path.join(outDir, 'core', 'ownedUnityEditor'));
+
+	test('closing a viewport preserves a reused Editor connection and cancels a pending viewport launch', () => {
+		const projectPath = '/workspace/UnityProject';
+		const owned = { projectPath, sessionOwned: true };
+		assert.strictEqual(shouldStopEditorAfterPanelClose(undefined, projectPath, false), false);
+		assert.strictEqual(shouldStopEditorAfterPanelClose({ ...owned, sessionOwned: false }, projectPath, false), false);
+		assert.strictEqual(shouldStopEditorAfterPanelClose(undefined, projectPath, true), true);
+		assert.strictEqual(shouldStopEditorAfterPanelClose(owned, projectPath, false), true);
+		assert.strictEqual(shouldStopEditorAfterPanelClose(owned, '/workspace/OtherProject', false), false);
+	});
+
+	test('legacy launch attachment preserves the handshake without granting shutdown identity', () => {
+		const projectPath = '/workspace/UnityProject';
+		const unityVersion = '6000.3.9f1';
+		const desiredPid = 12345;
+		const legacy = { result: { projectPath, unityVersion } };
+		const differentEditor = { result: { projectPath, unityVersion, editorPid: desiredPid + 1 } };
+		assert.strictEqual(matchesUnityProjectInfo(projectPath, unityVersion, legacy, desiredPid, { allowMissingPid: true }), true);
+		assert.strictEqual(matchesUnityProjectInfo(projectPath, unityVersion, legacy, desiredPid), false);
+		assert.strictEqual(matchesUnityProjectInfo(projectPath, unityVersion, differentEditor, desiredPid, { allowMissingPid: true }), false);
+	});
+
+	await testAsync('owned Editor shutdown requires exact bridge identity, safe save, and normal process exit', async () => {
+		const projectPath = path.join(os.tmpdir(), 'owned-editor-fixture');
+		const version = '6000.3.9f1';
+		const pid = 12345;
+		const cases = [
+			{ name: 'reused Editor', owns: false, calls: [], result: false },
+			{ name: 'attached legacy Editor', legacy: true, calls: ['project_info'], error: 'bridge-unavailable' },
+			{ name: 'different Editor PID', editorPid: pid + 1, calls: ['project_info'], error: 'bridge-unavailable' },
+			{ name: 'Play Mode', isPlaying: true, calls: ['project_info', 'status'], error: 'shutdown-blocked' },
+			{ name: 'save refusal', refuseSave: true, calls: ['project_info', 'status', 'saveAndQuit'], error: 'shutdown-blocked' },
+			{ name: 'abnormal exit', exitCode: 1, calls: ['project_info', 'status', 'saveAndQuit'], error: 'exit-unconfirmed' },
+			{ name: 'relocated bridge', relocated: true, calls: ['project_info', 'status', 'saveAndQuit'], result: true },
+			{ name: 'normal exit', calls: ['project_info', 'status', 'saveAndQuit'], result: true }
+		];
+		for (const fixture of cases) {
+			const calls = [];
+			let exitEditor;
+			const exit = new Promise(resolve => { exitEditor = resolve; });
+			const server = net.createServer(socket => {
+				let buffer = '';
+				socket.on('data', data => {
+					buffer += data.toString();
+					let newline;
+					while ((newline = buffer.indexOf('\n')) >= 0) {
+						const request = JSON.parse(buffer.slice(0, newline));
+						buffer = buffer.slice(newline + 1);
+						if (request.command === 'ping') {
+							socket.write('{"command":"pong"}\n');
+							continue;
+						}
+						const action = request.args.action ?? request.toolName;
+						calls.push(action);
+						const result = {
+							project_info: { projectPath, unityVersion: version, editorPid: fixture.legacy ? undefined : fixture.editorPid ?? pid },
+							status: { success: true, isPlaying: fixture.isPlaying ?? false, isCompiling: false, isUpdating: false, prefabStageOpen: false, hasUntitledDirtyScene: false },
+							saveAndQuit: { success: !fixture.refuseSave, quitScheduled: !fixture.refuseSave }
+						}[action];
+						socket.write(JSON.stringify({ command: 'mcpToolResult', _requestId: request._requestId, result }) + '\n');
+						if (action === 'saveAndQuit' && !fixture.refuseSave) exitEditor({ code: fixture.exitCode ?? 0, signal: null });
+					}
+				});
+			});
+			const port = await listenOnLocalhost(server);
+			try {
+				const ports = fixture.relocated ? [await getUnusedPort(), port] : [port];
+				const stop = stopOwnedUnityEditor({ projectPath, pid, sessionOwned: fixture.owns ?? true, exit }, version, { ports });
+				if (fixture.error) await assert.rejects(stop, { code: fixture.error }, fixture.name);
+				else assert.strictEqual(await stop, fixture.result, fixture.name);
+				assert.deepStrictEqual(calls, fixture.calls, fixture.name);
+			} finally {
+				await closeServer(server);
+			}
+		}
+	});
+
+	await testAsync('closing the final Editor viewport stops its stream before requesting owned Editor shutdown', async () => {
+		const originalTreeItem = vscode.TreeItem;
+		const originalColumn = vscode.ViewColumn;
+		const originalTreeView = vscode.window.createTreeView;
+		const originalWebview = vscode.window.createWebviewPanel;
+		const commands = new Map();
+		const panels = [];
+		const streamOperations = [];
+		const started = createDeferred();
+		let module;
+		try {
+			vscode.TreeItem = class {};
+			vscode.ViewColumn = { Beside: 2 };
+			vscode.window.createTreeView = () => ({ dispose() {} });
+			vscode.window.createWebviewPanel = () => {
+				const closed = new MockEventEmitter();
+				const panel = {
+					webview: {
+						postMessage: async () => true,
+						onDidReceiveMessage: () => ({ dispose() {} })
+					},
+					onDidDispose: closed.event,
+					close: () => closed.fireAsync()
+				};
+				panels.push(panel);
+				return panel;
+			};
+			const { ViewportPrototypeModule } = require(path.join(outDir, 'viewport', 'index'));
+			const { ConnectionState } = require(path.join(outDir, 'core', 'types'));
+			module = new ViewportPrototypeModule(async () => streamOperations.push({ action: 'shutdown' }));
+			await module.activate({
+				registerCommand: (id, command) => commands.set(id, command),
+				registerMessageHandler() {},
+				registerStatusBarContributor() {},
+				connectionManager: { info: { state: ConnectionState.Connected }, onStateChanged: () => ({ dispose() {} }) },
+				commandSender: {
+					async request(_command, { toolName, args }) {
+						assert.strictEqual(toolName, 'viewport_stream');
+						streamOperations.push(args);
+						if (streamOperations.filter(operation => operation.action === 'start').length === 2) started.resolve();
+						return { result: { success: true } };
+					}
+				}
+			});
+			commands.get('unity-cursor-toolkit.viewport.openSceneView')();
+			commands.get('unity-cursor-toolkit.viewport.openGameView')();
+			await started.promise;
+			await panels[0].close();
+			assert.deepStrictEqual(streamOperations.map(operation => operation.action), ['start', 'start', 'stop']);
+			await panels[1].close();
+			assert.deepStrictEqual(streamOperations.map(operation => operation.action), ['start', 'start', 'stop', 'stop', 'shutdown']);
+			assert.deepStrictEqual(streamOperations.slice(2, 4).map(operation => operation.sessionId),
+				streamOperations.slice(0, 2).map(operation => operation.sessionId));
+		} finally {
+			await module?.deactivate();
+			vscode.TreeItem = originalTreeItem;
+			vscode.ViewColumn = originalColumn;
+			vscode.window.createTreeView = originalTreeView;
+			vscode.window.createWebviewPanel = originalWebview;
+		}
+	});
 
 	test('resolves macOS Unity Hub editor from ProjectVersion.txt', () => {
 		const projectPath = '/workspace/CursorUnityTool';

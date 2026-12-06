@@ -103,6 +103,8 @@ export class ViewportPrototypeModule implements IModule, IMessageHandler {
 	private disposables: vscode.Disposable[] = [];
 	private automatedProofStarted = false;
 
+	constructor(private readonly onLastEditorPanelClosed?: () => Promise<void>) {}
+
 	public async activate(ctx: ModuleContext): Promise<void> {
 		this.ctx = ctx;
 		this.hierarchyProvider = new UnityHierarchyProvider(ctx);
@@ -154,7 +156,6 @@ export class ViewportPrototypeModule implements IModule, IMessageHandler {
 		await this.inspectorPanel?.dispose();
 		await this.packageManagerPanel?.dispose();
 		const customPanels = Array.from(this.customPanels.values());
-		this.customPanels.clear();
 		for (const panel of customPanels) {
 			await panel.dispose();
 		}
@@ -221,8 +222,11 @@ export class ViewportPrototypeModule implements IModule, IMessageHandler {
 		const ctx = this.requireContext();
 		let panel = this.getPanel(mode, host);
 		if (panel == null) {
-			panel = new UnityViewportPanel(ctx, mode, host, () => {
-				this.clearPanel(mode, host);
+			panel = new UnityViewportPanel(ctx, mode, host, () => this.clearPanel(mode, host), async () => {
+				if (host === 'editor' && !this.scenePanel && !this.gamePanel && !this.inspectorPanel &&
+					!this.packageManagerPanel && this.customPanels.size === 0) {
+					await this.onLastEditorPanelClosed?.();
+				}
 			});
 			this.setPanel(mode, host, panel);
 		}
@@ -529,7 +533,8 @@ class UnityViewportPanel {
 		private readonly ctx: ModuleContext,
 		private readonly mode: ViewMode,
 		private readonly host: ViewHost,
-		private readonly onDispose: () => void
+		private readonly onDispose: () => void,
+		private readonly afterDispose?: () => Promise<void>
 	) {
 		this.state = createInitialPanelState(mode, host, ctx.connectionManager.info.state);
 	}
@@ -563,9 +568,7 @@ class UnityViewportPanel {
 		);
 		this.panel.webview.html = this.getHtml(this.panel.webview);
 		this.disposables.push(
-			this.panel.onDidDispose(() => {
-				void this.dispose();
-			}),
+			this.panel.onDidDispose(() => this.dispose()),
 			this.panel.webview.onDidReceiveMessage((message: ViewportWebviewMessage) => {
 				this.handleWebviewMessage(message).catch((error: unknown) => {
 					this.setStatus(`Viewport action failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -596,6 +599,7 @@ class UnityViewportPanel {
 		if (this.sessionId != null) {
 			await this.stopStream();
 		}
+		await this.afterDispose?.();
 	}
 
 	public async handleViewportFrame(payload: ViewportFramePayload): Promise<void> {
@@ -891,7 +895,7 @@ class UnityViewportPanel {
 		}
 
 		this.setStatus('Launching or attaching hidden Unity Editor');
-		await vscode.commands.executeCommand('unity-cursor-toolkit.startConnection');
+		await vscode.commands.executeCommand('unity-cursor-toolkit.startConnection', 'viewport');
 		const nextState = this.ctx.connectionManager.info.state as ConnectionState;
 		this.state.connectionState = nextState;
 		if (nextState === ConnectionState.Connected) {

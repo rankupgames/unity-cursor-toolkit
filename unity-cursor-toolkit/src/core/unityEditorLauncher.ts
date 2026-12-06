@@ -76,8 +76,14 @@ export interface UnityEditorLaunchResult extends UnityEditorLaunchPlan {
 	readonly reused: boolean;
 	readonly sessionOwned: boolean;
 	readonly launchId?: string;
+	readonly exit?: Promise<UnityEditorExit>;
 	processError?: UnityEditorLaunchError;
 	ownershipError?: UnityEditorLaunchError;
+}
+
+export interface UnityEditorExit {
+	readonly code: number | null;
+	readonly signal: NodeJS.Signals | null;
 }
 
 interface LaunchLockRecord {
@@ -145,7 +151,13 @@ export function parseUnityProjectVersion(versionText: string): string | null {
 	return version != null && UNITY_EDITOR_VERSION_PATTERN.test(version) ? version : null;
 }
 
-export function matchesUnityProjectInfo(projectPath: string, expectedVersion: string | null, response: Record<string, unknown> | null): boolean {
+export function matchesUnityProjectInfo(
+	projectPath: string,
+	expectedVersion: string | null,
+	response: Record<string, unknown> | null,
+	expectedPid?: number,
+	{ allowMissingPid = false }: { allowMissingPid?: boolean } = {}
+): boolean {
 	const result = response?.result;
 	let projectInfo: Record<string, unknown> | null = null;
 	if (typeof result === 'string') {
@@ -168,7 +180,8 @@ export function matchesUnityProjectInfo(projectPath: string, expectedVersion: st
 		return false;
 	}
 	// Exact version matching prevents attachment to a different installed Editor.
-	return projectInfo?.unityVersion === expectedVersion;
+	return response?.error !== true && projectInfo?.unityVersion === expectedVersion
+		&& (expectedPid == null || projectInfo.editorPid === expectedPid || (allowMissingPid && projectInfo.editorPid === undefined));
 }
 
 function normalizeUnityProjectPath(projectPath: string): string {
@@ -232,7 +245,9 @@ function launchUnityEditorFromPlan(plan: UnityEditorLaunchPlan, options: UnityEd
 		}
 		throw new UnityEditorLaunchError('launch-failed', `Failed to launch Unity Editor for ${projectPath}: ${error instanceof Error ? error.message : String(error)}`, error);
 	}
-	const result: UnityEditorLaunchResult = { ...plan, pid: child.pid, reused: false, sessionOwned: true, launchId };
+	let reportExit!: (exit: UnityEditorExit) => void;
+	const exit = new Promise<UnityEditorExit>(resolve => { reportExit = resolve; });
+	const result: UnityEditorLaunchResult = { ...plan, pid: child.pid, reused: false, sessionOwned: true, launchId, exit };
 	if (typeof child.pid === 'number') {
 		activeHideSessions.set(launchId, child.pid);
 	}
@@ -243,6 +258,7 @@ function launchUnityEditorFromPlan(plan: UnityEditorLaunchPlan, options: UnityEd
 			error
 		);
 		releaseLaunchLock(plan, child.pid, lockHandle);
+		if (child.pid == null) reportExit({ code: null, signal: null });
 	});
 	child.once('exit', (code: number | null, signal: NodeJS.Signals | null) => {
 		if (result.processError == null) {
@@ -252,6 +268,7 @@ function launchUnityEditorFromPlan(plan: UnityEditorLaunchPlan, options: UnityEd
 			);
 		}
 		releaseLaunchLock(plan, child.pid, lockHandle);
+		reportExit({ code, signal });
 	});
 	child.unref();
 	scheduleHideUnityEditor(
@@ -714,8 +731,15 @@ export async function hideUnityEditor(pid?: number, platform: NodeJS.Platform = 
 
 function executeHideUnityEditor(pid: number, platform: NodeJS.Platform): Promise<boolean> {
 	if (platform === 'darwin') {
-		const selector = `every process whose unix id is ${pid}`;
-		return runHideCommand('osascript', ['-e', `tell application "System Events" to set visible of ${selector} to false`]);
+		return runHideCommand('osascript', ['-e', [
+			'tell application "System Events"',
+			`set matches to every application process whose unix id is ${pid}`,
+			'if (count of matches) is not 1 then error "Unity window owner not found"',
+			'set target to item 1 of matches',
+			'set visible of target to false',
+			'if visible of target then error "Unity is still visible"',
+			'end tell'
+		].join('\n')]);
 	}
 
 	if (platform === 'win32') {
