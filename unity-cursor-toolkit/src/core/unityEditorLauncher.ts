@@ -130,7 +130,22 @@ export function resolveUnityEditorPath(projectPath: string, options: UnityEditor
 		}
 	}
 
-	return null;
+	if (platform !== 'win32' || !env.APPDATA) {
+		return null;
+	}
+
+	let installRoot: unknown;
+	try {
+		const settingsPath = path.win32.join(env.APPDATA, 'UnityHub', 'secondaryInstallPath.json');
+		const readFile = options.readFile ?? ((candidate: string) => fs.readFileSync(candidate, 'utf8'));
+		installRoot = JSON.parse(readFile(settingsPath));
+	} catch {
+		return null;
+	}
+	if (typeof installRoot !== 'string' || !path.win32.isAbsolute(installRoot)) {
+		return null;
+	}
+	return boundedUnityCandidate(installRoot, version, ['Editor', 'Unity.exe'], path.win32).find(exists) ?? null;
 }
 
 export function readUnityProjectVersion(projectPath: string): string | null {
@@ -749,18 +764,38 @@ function executeHideUnityEditor(pid: number, platform: NodeJS.Platform): Promise
 			'using System;',
 			'using System.Runtime.InteropServices;',
 			'public static class UCTShowWindow {',
+			'  private delegate bool WindowVisitor(IntPtr window, IntPtr state);',
+			'  [DllImport("user32.dll")] private static extern bool EnumWindows(WindowVisitor visitor, IntPtr state);',
+			'  [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);',
 			'  [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);',
 			'  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);',
+			'  public static int[] Inspect(uint processId, bool hide) {',
+			'    int found = 0;',
+			'    int visible = 0;',
+			'    bool enumerated = EnumWindows((window, state) => {',
+			'      uint owner;',
+			'      GetWindowThreadProcessId(window, out owner);',
+			'      if (owner != processId) return true;',
+			'      found++;',
+			'      if (!IsWindowVisible(window)) return true;',
+			'      visible++;',
+			'      if (hide) ShowWindowAsync(window, 0);',
+			'      return true;',
+			'    }, IntPtr.Zero);',
+			'    if (!enumerated) throw new InvalidOperationException("Could not inspect Editor windows.");',
+			'    return new[] { found, visible };',
+			'  }',
 			'}',
 			'"@',
 			'try {',
 			'  Add-Type -TypeDefinition $code -ErrorAction Stop;',
 			`  $p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue;`,
-			'  if (-not $p -or $p.MainWindowHandle -eq 0) { exit 1 }',
-			'  # ShowWindowAsync returns prior visibility; verify the final state instead.',
-			'  [UCTShowWindow]::ShowWindowAsync($p.MainWindowHandle, 0) | Out-Null;',
+			'  if (-not $p) { exit 1 }',
+			'  $before = [UCTShowWindow]::Inspect($p.Id, $true);',
+			'  if ($before[0] -eq 0) { exit 1 }',
 			'  Start-Sleep -Milliseconds 100;',
-			'  if ([UCTShowWindow]::IsWindowVisible($p.MainWindowHandle)) { exit 1 }',
+			'  $after = [UCTShowWindow]::Inspect($p.Id, $false);',
+			'  if ($after[0] -eq 0 -or $after[1] -ne 0) { exit 1 }',
 			'  exit 0',
 			'} catch {',
 			'  exit 1',
