@@ -441,7 +441,7 @@
     "ovsx": {
       "@vscode/vsce": "$@vscode/vsce"
     },
-    "minimatch": "^11.0.7"
+    "minimatch": "11.0.10"
   },
   "devDependencies": {
     "@types/node": "^16.11.7",
