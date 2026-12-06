@@ -16,6 +16,7 @@ import { ModuleLoader } from './core/moduleLoader';
 import { StatusBarController } from './core/statusBarController';
 import { ConnectionState } from './core/types';
 import { hideUnityEditor, launchOrReuseUnityEditor, matchesUnityProjectInfo, readUnityEditorLaunchFailure, readUnityProjectVersion, requireUnityProjectVersion, UnityEditorLaunchError, UnityEditorLaunchResult } from './core/unityEditorLauncher';
+import { stopOwnedUnityEditor, UnityEditorStopError } from './core/ownedUnityEditor';
 import {
 	ModuleContext,
 	IMessageHandler,
@@ -39,6 +40,8 @@ let commandSender: CommandSender;
 let moduleLoader: ModuleLoader;
 let statusBar: StatusBarController;
 let pendingEditorLaunch: Promise<UnityEditorLaunchResult> | undefined;
+let ownedEditor: { launch: UnityEditorLaunchResult; version: string; startupDeadline: number; port?: number } | undefined;
+let ownedEditorStop: Promise<boolean> | undefined;
 let pendingConnectionAttempt: Promise<void> | undefined;
 let pendingConnectionGeneration: number | undefined;
 let pendingProjectConnectionAttempt: {
@@ -48,6 +51,7 @@ let pendingProjectConnectionAttempt: {
 } | undefined;
 let connectionRequested = false;
 let connectionRequestGeneration = 0;
+let viewportRequestedConnection = false;
 
 const EDITOR_BRIDGE_BOOT_TIMEOUT_MS = 90_000;
 const EDITOR_BRIDGE_RETRY_MS = 2_000;
@@ -104,7 +108,11 @@ export function activate(context: vscode.ExtensionContext): void {
 	moduleLoader.register(new MigrationModule());
 	moduleLoader.register(new DebugModule());
 	moduleLoader.register(new RemoteShellModule());
-	moduleLoader.register(new ViewportPrototypeModule());
+	moduleLoader.register(new ViewportPrototypeModule(async () => {
+		if (viewportRequestedConnection || (ownedEditor != null && ownedEditor.launch.projectPath === getLinkedProjectPath())) {
+			await disconnectOwnedEditor();
+		}
+	}));
 	moduleLoader.register(new UnityCliModule(result => statusBar.setUnityCliStatus(result)));
 
 	context.subscriptions.push(connection, moduleLoader);
@@ -125,6 +133,7 @@ export function activate(context: vscode.ExtensionContext): void {
 export async function deactivate(): Promise<void> {
 	cancelConnectionRequests();
 	await moduleLoader?.deactivateAll();
+	await disconnectOwnedEditor();
 	commandSender?.dispose();
 	connection?.disconnect();
 }
@@ -186,8 +195,8 @@ function getScreenshotPath(result: unknown): string | undefined {
 
 function registerCoreCommands(context: vscode.ExtensionContext): void {
 	context.subscriptions.push(
-		vscode.commands.registerCommand('unity-cursor-toolkit.startConnection', async () => {
-			await runConnectionAttempt(true);
+		vscode.commands.registerCommand('unity-cursor-toolkit.startConnection', async (source?: unknown) => {
+			await runConnectionAttempt(true, source === 'viewport');
 		}),
 
 		vscode.commands.registerCommand('unity-cursor-toolkit.reloadConnection', async () => {
@@ -199,15 +208,24 @@ function registerCoreCommands(context: vscode.ExtensionContext): void {
 			await runConnectionAttempt(false);
 		}),
 
-		vscode.commands.registerCommand('unity-cursor-toolkit.stopConnection', () => {
-			cancelConnectionRequests();
-			connection.disconnect();
+		vscode.commands.registerCommand('unity-cursor-toolkit.stopConnection', async () => {
+			await disconnectOwnedEditor();
 			vscode.window.showInformationMessage('Unity connection stopped.');
+		}),
+
+		vscode.commands.registerCommand('unity-cursor-toolkit.stopOwnedEditor', async () => {
+			if ((ownedEditor == null || ownedEditor.launch.processError != null) && pendingEditorLaunch == null) {
+				vscode.window.showInformationMessage('No Toolkit-owned Unity Editor is running.');
+				return;
+			}
+			await disconnectOwnedEditor();
 		})
 	);
 }
 
-async function runConnectionAttempt(isInitialSetup: boolean): Promise<void> {
+async function runConnectionAttempt(isInitialSetup: boolean, fromViewport = false): Promise<void> {
+	if (ownedEditorStop != null) await ownedEditorStop;
+	if (!connectionRequested) viewportRequestedConnection = fromViewport;
 	const generation = beginConnectionRequest();
 	if (pendingConnectionAttempt != null) {
 		const activeAttempt = pendingConnectionAttempt;
@@ -315,6 +333,7 @@ async function attemptConnection(isInitialSetup: boolean, generation: number): P
 		return;
 	}
 	if (launchedPort) {
+		if (ownedEditor?.launch === launchResult) ownedEditor.port = launchedPort;
 		const hidden = await hideUnityEditor(launchResult.pid, process.platform, launchResult.launchId);
 		if (isConnectionRequestCurrent(generation) === false) {
 			return;
@@ -322,7 +341,9 @@ async function attemptConnection(isInitialSetup: boolean, generation: number): P
 		if (hidden === false) {
 			vscode.window.showWarningMessage('Connected to Unity, but the toolkit could not hide the Editor window. The Editor remains open and usable.');
 		}
-		vscode.window.showInformationMessage(`Connected to Unity on port ${launchedPort}`);
+		vscode.window.showInformationMessage(hidden
+			? `Connected to hidden Unity Editor on port ${launchedPort}.`
+			: `Connected to Unity on port ${launchedPort}`);
 	} else {
 		const launchFailure = readUnityEditorLaunchFailure(launchResult.logPath) ?? launchResult.processError;
 		if (launchFailure != null) {
@@ -339,14 +360,22 @@ async function launchLinkedUnityEditor(projectPath: string, generation: number):
 		return pendingEditorLaunch;
 	}
 
-	pendingEditorLaunch = Promise.resolve().then(() => {
+	pendingEditorLaunch = Promise.resolve().then(async () => {
+		if (ownedEditor != null && ownedEditor.launch.processError == null && ownedEditor.launch.projectPath !== projectPath) {
+			throw new UnityEditorLaunchError('project-locked', 'Stop the current Toolkit-owned Editor before launching a different project.');
+		}
+		const version = requireUnityProjectVersion(projectPath);
 		const configuredPath = vscode.workspace.getConfiguration('unityCursorToolkit').get<string>('unityEditorPath', '');
-		return launchOrReuseUnityEditor(projectPath, {
+		const launch = await launchOrReuseUnityEditor(projectPath, {
 			editorPathOverride: configuredPath,
 			hideRetryDelaysMs: [],
 			canLaunch: () => isConnectionRequestCurrent(generation),
 			isToolkitResponsive: async () => (await waitForUnityBridge(projectPath, EDITOR_BRIDGE_BOOT_TIMEOUT_MS, generation)) != null
 		});
+		if (launch.sessionOwned && launch.pid != null) {
+			ownedEditor = { launch, version, startupDeadline: Date.now() + EDITOR_BRIDGE_BOOT_TIMEOUT_MS };
+		}
+		return launch;
 	});
 
 	try {
@@ -375,6 +404,9 @@ async function connectToLinkedUnityProject(projectPath: string, generation: numb
 async function connectToLinkedUnityProjectOnce(projectPath: string, generation: number): Promise<number | null> {
 	const excludedPorts = new Set<number>();
 	const expectedVersion = readUnityProjectVersion(projectPath);
+	const expectedPid = ownedEditor?.launch.projectPath === projectPath && ownedEditor.launch.processError == null
+		? ownedEditor.launch.pid
+		: undefined;
 
 	while (isConnectionRequestCurrent(generation)) {
 		const port = await connection.connectExcludingPorts(excludedPorts);
@@ -389,7 +421,7 @@ async function connectToLinkedUnityProjectOnce(projectPath: string, generation: 
 		if (isConnectionRequestCurrent(generation) === false) {
 			return null;
 		}
-		if (matchesUnityProjectInfo(projectPath, expectedVersion, response)) {
+		if (matchesUnityProjectInfo(projectPath, expectedVersion, response, expectedPid)) {
 			const projectInfo = typeof response?.result === 'string' ? JSON.parse(response.result) : response?.result;
 			connection.acceptProjectInfo(projectInfo, projectPath);
 			return port;
@@ -399,6 +431,36 @@ async function connectToLinkedUnityProjectOnce(projectPath: string, generation: 
 		connection.disconnect();
 	}
 	return null;
+}
+
+async function disconnectOwnedEditor(): Promise<boolean> {
+	if (ownedEditorStop != null) return ownedEditorStop;
+	cancelConnectionRequests();
+	connection?.disconnect();
+	const stopping = Promise.resolve().then(async () => {
+		await pendingEditorLaunch?.catch(() => undefined);
+		const session = ownedEditor;
+		if (session == null) return false;
+		try {
+			const stopped = await stopOwnedUnityEditor(session.launch, session.version, {
+				port: session.port,
+				startupDeadline: session.port == null ? session.startupDeadline : undefined
+			});
+			if (ownedEditor === session) ownedEditor = undefined;
+			if (stopped) void vscode.window.showInformationMessage('Toolkit-owned Unity Editor saved and exited normally.');
+			return stopped;
+		} catch (error: unknown) {
+			const message = error instanceof UnityEditorStopError ? `${error.code}: ${error.message}` : formatUnityEditorLaunchError(error);
+			void vscode.window.showWarningMessage(`Could not stop the Toolkit-owned Editor. ${message}`);
+			return false;
+		}
+	});
+	ownedEditorStop = stopping;
+	try {
+		return await stopping;
+	} finally {
+		if (ownedEditorStop === stopping) ownedEditorStop = undefined;
+	}
 }
 
 function formatUnityEditorLaunchError(error: unknown): string {
@@ -444,6 +506,7 @@ function beginConnectionRequest(): number {
 
 function cancelConnectionRequests(): void {
 	connectionRequested = false;
+	viewportRequestedConnection = false;
 	connectionRequestGeneration++;
 }
 
@@ -464,6 +527,9 @@ function sleep(ms: number): Promise<void> {
 function listenToConnectionState(): void {
 	connection.onStateChanged((info) => {
 		statusBar.update(info.state, info.port);
+		if (info.state === ConnectionState.Reconnecting && ownedEditor?.port != null && ownedEditor.port === info.port) {
+			void disconnectOwnedEditor();
+		}
 	});
 }
 

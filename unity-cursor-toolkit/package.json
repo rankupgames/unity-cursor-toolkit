@@ -155,6 +155,10 @@
         "title": "Unity Toolkit: Stop Connection"
       },
       {
+        "command": "unity-cursor-toolkit.stopOwnedEditor",
+        "title": "Unity Toolkit: Stop Owned Editor"
+      },
+      {
         "command": "unity-cursor-toolkit.console.clear",
         "title": "Unity Toolkit: Clear Console",
         "icon": "$(clear-all)"
