@@ -5818,9 +5818,18 @@ async function testMigrationScanner() {
 			}
 		});
 
-		await testAsync('migration scan reproduces known first-party and vendored sample inventory sites', async () => {
-			const result = await scan(path.join(__dirname, '../../CursorUnityTool'));
+		await testAsync('migration scan guards first-party assembly enumeration in both package copies', async () => {
+			const checkout = path.join(__dirname, '../..');
+			const sample = path.join(checkout, 'CursorUnityTool');
+			const [result, canonical] = await Promise.all([scan(sample), scan(checkout)]);
 			const base = 'Packages/com.rankupgames.unity-cursor-toolkit/Editor/';
+			const helper = base + 'Core/AssemblyEnumerator.cs';
+			for (const scanResult of [result, canonical]) {
+				const firstPartyEnumeration = scanResult.findings.filter(finding => finding.ruleId === 'appdomain-assemblies'
+					&& !finding.file.startsWith(base + 'ThirdParty/'));
+				assert.deepStrictEqual(firstPartyEnumeration.map(finding => finding.file), [helper]);
+			}
+			assert.deepStrictEqual(fs.readFileSync(path.join(checkout, helper)), fs.readFileSync(path.join(sample, helper)));
 			const sites = [
 				['Core/AssemblyEnumerator.cs', 16, 'appdomain-assemblies'],
 				['HotReload/ILPatcher.cs', 399, 'assembly-load'],

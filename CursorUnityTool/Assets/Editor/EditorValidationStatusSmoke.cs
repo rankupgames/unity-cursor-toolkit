@@ -30,7 +30,10 @@ public static class EditorValidationStatusSmoke
     {
         if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling || EditorApplication.isUpdating || EditorUtility.scriptCompilationFailed)
             throw new InvalidOperationException("status_smoke_not_ready: use an idle Editor with no compile failure.");
-        Type state = AppDomain.CurrentDomain.GetAssemblies().Select(assembly => assembly.GetType("UnityCursorToolkit.MCP.EditorValidationState")).Single(type => type != null);
+        Type state = Type.GetType("UnityCursorToolkit.MCP.EditorValidationState, UnityCursorToolkit.Editor", true);
+        var findType = state.GetMethod("FindType", StaticPrivate);
+        Require((Type)findType.Invoke(null, new object[] { typeof(EditorWindow).FullName }) == typeof(EditorWindow),
+            "Editor validation must resolve loaded Unity editor types.");
         Func<string, string> key = name => (string)state.GetField(name, StaticPrivate).GetValue(null);
         if (SessionState.GetBool(key("PendingKey"), false))
             throw new InvalidOperationException("status_smoke_busy: preserve the active validation request.");

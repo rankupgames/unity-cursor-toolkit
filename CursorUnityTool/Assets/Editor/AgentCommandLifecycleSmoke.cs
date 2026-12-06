@@ -371,12 +371,7 @@ namespace UnityCursorToolkit.InternalSmoke
 #if UNITY_2022_3_OR_NEWER
 			Require(!EditorApplication.isPlayingOrWillChangePlaymode && !EditorApplication.isCompiling && !EditorApplication.isUpdating,
 				"Save guard smoke requires idle Edit Mode.");
-			Type lifecycle = null;
-			foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-			{
-				lifecycle = assembly.GetType("UnityCursorToolkit.MCP.EditorLifecycleTool", false);
-				if (lifecycle != null) break;
-			}
+			Type lifecycle = typeof(HotReloadHandler).Assembly.GetType("UnityCursorToolkit.MCP.EditorLifecycleTool", false);
 			Require(lifecycle != null, "The Editor lifecycle tool is not loaded.");
 			foreach (var existingWindow in Resources.FindObjectsOfTypeAll<EditorWindow>())
 				Require(!existingWindow.hasUnsavedChanges, "Preserve existing unsaved Editor window work before this smoke.");
