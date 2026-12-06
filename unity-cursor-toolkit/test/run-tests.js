@@ -5851,6 +5851,8 @@ async function testUnityCliAdapter() {
 	});
 	const proof = name => JSON.parse(fs.readFileSync(path.join(captures,
 		'2026-10-08-cli-1.0.0-beta.12-editor-6000.6.4f1-windows-x64-' + name + '.json'), 'utf8'));
+	const signedOut = JSON.parse(fs.readFileSync(path.join(captures, '2026-12-06-cli-1.0.0-beta.12-linux-x64-auth-signed-out.json'), 'utf8'));
+	const buildFailure = JSON.parse(fs.readFileSync(path.join(captures, '2026-12-06-cli-1.0.0-beta.12-windows-x64-build-failure-ndjson.json'), 'utf8'));
 	async function replay(record, command, args = [], inspect) {
 		const original = cp.spawn;
 		cp.spawn = (binary, argv, options) => {
@@ -5885,6 +5887,17 @@ async function testUnityCliAdapter() {
 		assert.strictEqual(result.stdout, version.stdout);
 		assert.strictEqual(result.stderr, record.stderr);
 	});
+	await testAsync('CLI reports the recorded signed-out auth status as an authentication failure', async () => {
+		const result = await replay(signedOut, 'auth', ['status']);
+		assert.strictEqual(result.ok, false);
+		assert.strictEqual(result.error.code, 'authentication_failed');
+		assert.strictEqual(result.exitCode, 3);
+		assert.match(result.error.recovery, /Sign in to Unity/);
+		assert.strictEqual('data' in result, false);
+		const contradictory = { ...signedOut, stdout: signedOut.stdout.replace('"loggedIn": false', '"loggedIn": true') };
+		assert.strictEqual((await replay(contradictory, 'auth', ['status'])).error.code, 'invalid_output');
+		assert.strictEqual((await replay(signedOut, 'auth', ['login'])).error.code, 'invalid_output');
+	});
 	await testAsync('CLI reads recorded module status for the exact Editor', async () => {
 		for (const [editorVersion, expectedStatus] of [['6000.6.4f1', 'Available'], ['6000.3.9f1', 'Installed']]) {
 			const args = ['module', 'list', editorVersion];
@@ -5912,7 +5925,11 @@ async function testUnityCliAdapter() {
 				const moduleList = baseline.records.find(item => item.args.slice(0, 4).join(' ') === [command, ...args].join(' ') && item.args.includes('--format'));
 				return replay(moduleList, command, args);
 			}
-			if (allowBuild && command === 'build') { return replay(proof('missing-module'), command, args); }
+			if (allowBuild && command === 'build') {
+				return replay(buildFailure, command, args, (_, argv) => {
+					assert.deepStrictEqual(argv.slice(0, 3), ['build', '--format', 'ndjson']);
+				});
+			}
 			assert.fail('Unexpected process: ' + command);
 		};
 		const request = { projectPath, target: 'Android', outputPath: path.join(projectPath, 'Player.apk') };
@@ -5933,9 +5950,14 @@ async function testUnityCliAdapter() {
 			fs.writeFileSync(path.join(settings, 'ProjectVersion.txt'), 'm_EditorVersion: 6000.3.9f1\n');
 			allowBuild = true;
 			const invoked = await adapter.build(request, { readOnly: false, timeoutMs: 5000 });
-			assert.strictEqual(invoked.error.code, 'invalid_output');
+			assert.strictEqual(invoked.ok, false);
+			assert.strictEqual(invoked.error.code, 'build_failed');
+			assert.strictEqual(invoked.error.nativeCode, 'BUILD_FAILED');
+			assert.strictEqual(invoked.exitCode, 6);
+			assert.match(invoked.error.recovery, /Editor build log/);
+			assert.strictEqual('data' in invoked, false);
 			assert.deepStrictEqual(builds, [['version'], ['editors', '-i'], ['editors', 'module', 'list', '6000.3.9f1'],
-				['build', projectPath, '--target', 'Android', '--editor-path', process.execPath, '--output-path', request.outputPath]]);
+				['build', projectPath, '--target', 'Android', '--editor-path', process.execPath, '--output-path', request.outputPath, '--no-tail']]);
 			builds.length = 0;
 			fs.writeFileSync(path.join(settings, 'ProjectVersion.txt'), 'm_EditorVersion: 6000.6.999f1\n');
 			const missingEditor = await adapter.build(request, { readOnly: false, timeoutMs: 5000 });
@@ -5952,6 +5974,20 @@ async function testUnityCliAdapter() {
 			assert.deepStrictEqual(builds, [['version'], ['editors', '-i']]);
 		} finally {
 			fs.rmSync(projectPath, { recursive: true, force: true });
+		}
+	});
+	await testAsync('CLI build accepts a complete NDJSON result and rejects incomplete or contaminated streams', async () => {
+		const [progress, terminal] = buildFailure.stdout.trimEnd().split('\n');
+		const success = JSON.stringify({ ...JSON.parse(terminal), success: true, data: { built: true }, errors: [] });
+		const completed = await replay({ ...buildFailure, exitCode: 0, stdout: progress + '\n' + success + '\n' }, 'build', ['--no-tail']);
+		assert.strictEqual(completed.ok, true);
+		assert.deepStrictEqual(completed.data, { built: true });
+		for (const stdout of [progress, progress + '\n' + terminal.slice(0, -1), buildFailure.stdout + terminal, buildFailure.stdout + progress, buildFailure.stdout + 'invalid']) {
+			const result = await replay({ ...buildFailure, stdout }, 'build', ['--no-tail']);
+			assert.strictEqual(result.ok, false);
+			assert.strictEqual(result.error.code, 'invalid_output');
+			assert.strictEqual(result.error.outputExcerpt, stdout.slice(0, 500));
+			assert.strictEqual('data' in result, false);
 		}
 	});
 	const missingEditor = JSON.parse(fs.readFileSync(path.join(captures, '2026-10-08-cli-1.0.0-beta.12-windows-x64-missing-editor.json'), 'utf8'));

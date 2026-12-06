@@ -1,0 +1,18 @@
+{
+  "capturedAt": "2026-12-06T07:55:45.161957+00:00",
+  "cliVersion": "1.0.0-beta.12",
+  "platform": "linux-x64",
+  "binarySha256": "12cadf5900c485cbd17ca207d87993bf9a7814c3ec826ba696bd7d80f62b1146",
+  "args": [
+    "auth",
+    "status",
+    "--format",
+    "json",
+    "--non-interactive",
+    "--no-banner",
+    "--no-log-proxy"
+  ],
+  "exitCode": 3,
+  "stdout": "{\n  \"success\": true,\n  \"command\": \"auth\",\n  \"data\": {\n    \"loggedIn\": false,\n    \"sessionState\": \"none\",\n    \"mode\": \"none\",\n    \"credentialSource\": \"none\",\n    \"account\": null\n  },\n  \"errors\": [],\n  \"warnings\": []\n}\n",
+  "stderr": ""
+}

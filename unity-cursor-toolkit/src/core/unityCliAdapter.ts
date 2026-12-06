@@ -7,7 +7,7 @@ export const UNITY_CLI_EXPECTED_VERSION = '1.0.0-beta.12';
 
 export type UnityCliErrorCode = 'cli_not_found' | 'unsupported_binary' | 'version_mismatch'
 	| 'invalid_arguments' | 'invalid_project' | 'tests_failed' | 'timed_out' | 'cancelled' | 'missing_editor' | 'ambiguous_editor' | 'missing_module' | 'project_locked'
-	| 'compile_failed' | 'operation_failed' | 'unknown_exit' | 'invalid_output' | 'policy_refused' | 'spawn_failed' | 'cleanup_failed';
+	| 'authentication_failed' | 'compile_failed' | 'build_failed' | 'operation_failed' | 'unknown_exit' | 'invalid_output' | 'policy_refused' | 'spawn_failed' | 'cleanup_failed';
 
 export interface UnityCliError {
 	code: UnityCliErrorCode;
@@ -100,12 +100,33 @@ function resolveBinary(configuredPath: string | undefined, env: NodeJS.ProcessEn
 	return found ? path.resolve(found) : undefined;
 }
 
-function parseOutput(output: UnityCliOutput, command: string, truncated: boolean): UnityCliResult {
+interface UnityCliEnvelope {
+	success?: unknown;
+	command?: unknown;
+	data?: unknown;
+	errors?: unknown;
+	warnings?: unknown;
+}
+
+function parseBuildResult(stdout: string): UnityCliEnvelope | undefined {
+	const lines = stdout.trimEnd().split(/\r?\n/);
+	const terminal = JSON.parse(lines.pop()!);
+	if (terminal?.type !== 'result') { return undefined; }
+	for (const line of lines) {
+		const progress = JSON.parse(line);
+		if (progress?.type !== 'progress' || !Number.isFinite(progress.pct) || typeof progress.msg !== 'string') {
+			return undefined;
+		}
+	}
+	return terminal;
+}
+
+function parseOutput(output: UnityCliOutput, command: string, truncated: boolean, format: 'json' | 'ndjson', authStatus: boolean): UnityCliResult {
 	if (output.exitCode === 130 || output.exitCode === 143) {
 		return failure('cancelled', 'Unity CLI was interrupted (exit ' + output.exitCode + ').', 'Retry the diagnostic when ready.', output);
 	}
-	let envelope: { success?: unknown; command?: unknown; data?: unknown; errors?: unknown; warnings?: unknown };
-	try { envelope = JSON.parse(output.stdout); } catch { envelope = {}; }
+	let envelope: UnityCliEnvelope | undefined;
+	try { envelope = format === 'ndjson' ? parseBuildResult(output.stdout) : JSON.parse(output.stdout); } catch { /* The envelope is incomplete. */ }
 	const errors = envelope?.errors;
 	const warnings = envelope?.warnings;
 	const valid = !truncated && envelope != null && typeof envelope === 'object'
@@ -116,8 +137,10 @@ function parseOutput(output: UnityCliOutput, command: string, truncated: boolean
 		&& Array.isArray(warnings) && warnings.every(warning => typeof warning === 'string');
 	const documentedExit = output.exitCode !== null && [0, 1, 2, 3, 4, 6, 7, 8].includes(output.exitCode);
 	const matchesCommand = envelope?.command === command;
-	if (!valid || (documentedExit && (!matchesCommand || (envelope.success === true
-		? output.exitCode !== 0 || (errors as unknown[]).length !== 0
+	const signedOut = authStatus && output.exitCode === 3 && envelope?.success === true
+		&& (envelope.data as { loggedIn?: unknown } | null)?.loggedIn === false;
+	if (!envelope || !valid || (documentedExit && (!matchesCommand || (envelope.success === true
+		? (!signedOut && output.exitCode !== 0) || (errors as unknown[]).length !== 0
 		: output.exitCode === 0 || (errors as unknown[]).length === 0)))) {
 		const result = failure('invalid_output', 'Unity CLI did not return one complete JSON result.', 'Keep the CLI version pinned and inspect the command output.', output);
 		result.error.outputExcerpt = output.stdout.slice(0, 500);
@@ -129,10 +152,21 @@ function parseOutput(output: UnityCliOutput, command: string, truncated: boolean
 		if (matchesCommand && envelope.success === false) { result.error.nativeCode = (errors as { code: string }[])[0]?.code; }
 		return result;
 	}
+	const native = (errors as { code: string; message: string }[])[0];
+	if (output.exitCode === 3) {
+		const result = failure('authentication_failed', signedOut ? 'Unity CLI is signed out.' : native.message,
+			'Sign in to Unity with an account that can access this operation, then retry.', output);
+		if (native) { result.error.nativeCode = native.code; }
+		return result;
+	}
 	if (envelope.success === true) {
 		return { ...output, ok: true, data: envelope.data, warnings: warnings as string[] };
 	}
-	const native = (errors as { code: string; message: string }[])[0];
+	if (command === 'build' && output.exitCode === 6 && native.code === 'BUILD_FAILED') {
+		const result = failure('build_failed', native.message, 'Inspect the Editor build log, fix the build errors, and retry.', output);
+		result.error.nativeCode = native.code;
+		return result;
+	}
 	const runTimedOut = command === 'run' && output.exitCode === 6 && native.code === 'COMMAND_FAILED'
 		&& /^Unity process timed out after [1-9]\d* seconds\. Terminating\.$/.test(native.message);
 	const code: UnityCliErrorCode = native.code === 'INVALID_COMMAND_ARGS' ? 'invalid_arguments'
@@ -266,7 +300,7 @@ export class UnityCliAdapter {
 		}
 		const args = [request.projectPath, '--target', request.target, '--editor-path', editorPath, '--output-path', request.outputPath];
 		if (request.executeMethod) { args.push('--execute-method', request.executeMethod); }
-		return invoke('build', args);
+		return invoke('build', [...args, '--no-tail']);
 	}
 
 	public async invoke(command: string, args: readonly string[], options: UnityCliInvocationOptions): Promise<UnityCliResult> {
@@ -283,6 +317,9 @@ export class UnityCliAdapter {
 		if (transportArgs.some(arg => /^--(?:format|non-interactive|no-banner|no-log-proxy)(?:=|$)/.test(arg))) {
 			return failure('invalid_arguments', 'CLI transport flags are managed by the adapter.', 'Remove format and interaction overrides.');
 		}
+		// Unstreamed builds use NDJSON so Editor log text cannot mix with the result.
+		const format = command === 'build' && transportArgs.includes('--no-tail') ? 'ndjson' : 'json';
+		const authStatus = command === 'auth' && args.length === 1 && args[0] === 'status';
 		const pipelineVersions = command === 'pipeline' && args.length === 1 && args[0] === 'list-versions';
 		const pipelineList = command === 'list' && args.length === 2 && args[0] === '--project-path' && args[1].length > 0;
 		const diagnostic = pipelineList || pipelineVersions || (['version', 'doctor'].includes(command) && args.length === 0)
@@ -317,7 +354,7 @@ export class UnityCliAdapter {
 				resolve(result);
 			};
 			let child: ReturnType<typeof spawn>;
-			try { child = spawn(binaryPath, [command, '--format', 'json', '--non-interactive', '--no-banner', '--no-log-proxy', ...args], {
+			try { child = spawn(binaryPath, [command, '--format', format, '--non-interactive', '--no-banner', '--no-log-proxy', ...args], {
 				cwd: options.cwd, env: this.env, shell: false, windowsHide: true,
 				detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe']
 			}); } catch (error) {
@@ -359,7 +396,7 @@ export class UnityCliAdapter {
 			child.once('exit', (code, exitSignal) => { exited = true; exitCode = code; signal = exitSignal; });
 			child.once('close', (code, exitSignal) => {
 				closed = true; exitCode = code; signal = exitSignal; closeResolve();
-				if (!stopping) { finish(parseOutput(output(), responseCommand, truncated)); }
+				if (!stopping) { finish(parseOutput(output(), responseCommand, truncated, format, authStatus)); }
 			});
 		});
 	}
