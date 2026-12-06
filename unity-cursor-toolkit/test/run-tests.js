@@ -5891,6 +5891,7 @@ async function testUnityCliAdapter() {
 		assert.ok(!acceptance.records.some(record => /^\s*Created GICache directory at [A-Z]:[\\/]/im.test(record.stderr ?? '')));
 	});
 	const accepted = name => acceptance.records.find(record => record.name === name);
+	const compileFailure = proof('run-cached-framework-incompatible');
 	const locked = JSON.parse(fs.readFileSync(path.join(captures, '2026-11-30-cli-1.0.0-beta.12-windows-x64-locked-project.json'), 'utf8'));
 	for (const [name, record, command, code, nativeCode, editorVersion] of [
 		['missing exact Editor', missingEditor, 'open', 'missing_editor', 'COMMAND_FAILED', '6000.6.999f1'],
@@ -5899,7 +5900,8 @@ async function testUnityCliAdapter() {
 		['unexpected lock owner format stays generic', locked.cliTest, 'test', 'operation_failed', 'COMMAND_FAILED'],
 		['iOS native build refusal', accepted('missing module native target'), 'build', 'operation_failed', 'COMMAND_FAILED'],
 		['iOS execute-method module failure framing', accepted('missing module execute method'), 'build', 'invalid_output', undefined],
-		['compiler failure stays generic', proof('run-cached-framework-incompatible'), 'run', 'operation_failed', 'COMMAND_FAILED'],
+		['compiler batch abort', compileFailure, 'run', 'compile_failed', 'COMMAND_FAILED'],
+		['compiler errors without a batch abort stay generic', { ...compileFailure, stderr: compileFailure.stderr.replaceAll('Aborting batchmode due to failure:', '') }, 'run', 'operation_failed', 'COMMAND_FAILED'],
 		['failing test', proof('edit-fail'), 'test', 'tests_failed', 'TESTS_FAILED'],
 		['CLI test deadline', proof('test-timeout'), 'test', 'timed_out', 'TEST_TIMED_OUT'],
 		['CLI run deadline', proof('run-timeout'), 'run', 'timed_out', 'COMMAND_FAILED'],

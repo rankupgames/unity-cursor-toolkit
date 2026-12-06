@@ -269,7 +269,7 @@ closed. Native codes and raw exit/signal values remain in the typed result.
 | Invalid arguments | invalid_arguments / INVALID_COMMAND_ARGS, exit 2 | Use the pinned help; captured test-list and baseline failures |
 | Exact Editor absent | missing_editor / COMMAND_FAILED, exit 6 | Install the declared version and required modules; captured 6000.6.999f1 and 6000.6.4f1 (x86_64) messages, no substitution |
 | Project open in another Editor | project_locked / COMMAND_FAILED, exit 6 | Close that Editor normally; captured beta.12 test against an owned 6000.3.28f1 batch Editor holding Temp/UnityLockfile, no second Editor started. The CLI test adapter refuses earlier on the lockfile with no CLI spawn |
-| Compiler failure | operation_failed / COMMAND_FAILED, exit 6 | Inspect the Editor log; captured framework ambiguity remains generic |
+| Compiler failure | compile_failed / COMMAND_FAILED, exit 6 | Fix the C# errors in the Editor log. The recorded run has the exact batch abort marker. A compiler diagnostic alone keeps the generic error. |
 | Failing tests | tests_failed / TESTS_FAILED, exit 8 | Inspect the NUnit results; captured deliberate failure |
 | Native CLI run or test timeout | timed_out / COMMAND_FAILED for the captured run message or TEST_TIMED_OUT for tests, exit 6 | Review the Editor log before retrying. The proof runner recorded no remaining owned Editor for either capture. |
 | Native Ctrl+C | cancelled; exit 130 | Captured native PTY interruption; no claim that Node kill reproduces Ctrl+C |
