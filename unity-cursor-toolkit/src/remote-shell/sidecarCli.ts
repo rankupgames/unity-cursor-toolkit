@@ -153,6 +153,7 @@ async function doctor(options: CliOptions, stdout: NodeJS.WritableStream): Promi
 	} else {
 		add('localpaths', false, 'prerequisite_failed', 'Manifest validation must pass first.', 'Correct the manifest and run doctor again.');
 	}
+	let licensePlan: CommandPlan | undefined;
 	if (manifest && localReady) {
 		const plans = createRemoteShellDoctorPlans(manifest);
 		const reachable = await runDoctorCommand(plans.ssh);
@@ -169,6 +170,7 @@ async function doctor(options: CliOptions, stdout: NodeJS.WritableStream): Promi
 				pathsReady ? 'Configured remote paths and FFmpeg resolve.' : 'Remote path or dependency checks failed.',
 				pathsReady ? 'No action required.' : 'Prepare the remote workspace, Player, sidecar, optional Editor/repository, and FFmpeg outside doctor.');
 			if (pathsReady) {
+				licensePlan = plans.license;
 				const version = await runDoctorCommand(plans.sidecarversion);
 				const observed = readDoctorJson(version.stdout)?.sidecarVersion;
 				// Publish only a version-shaped value, never arbitrary remote text.
@@ -189,9 +191,23 @@ async function doctor(options: CliOptions, stdout: NodeJS.WritableStream): Promi
 			add(id, false, 'prerequisite_failed', 'Local manifest and path checks must pass first.', 'Correct the local checks and run doctor again.');
 		}
 	}
-	// Official license status may install/replace its client; no proven no-install contract is available.
-	add('license', false, 'license_probe_unavailable', 'Remote Unity license state is unknown; no safe non-installing probe is available.',
-		'Have the operator verify the active Unity license with official tools outside doctor. Doctor never installs, activates, returns, or signs out.');
+	if (licensePlan) {
+		const license = await runDoctorCommand(licensePlan);
+		const state = license.ok ? readDoctorJson(license.stdout)?.licenseState : undefined;
+		if (state === 'active' || state === 'inactive') { result.licenseState = state; }
+	}
+	if (result.licenseState === 'active') {
+		add('license', true, 'ok', 'The SSH account has a Unity Editor entitlement.', 'No action required.');
+	} else if (result.licenseState === 'inactive') {
+		add('license', false, 'license_inactive', 'The bundled client found no licenses for the SSH account.',
+			'Have the operator verify licensing for that account outside doctor.');
+	} else if (manifest && !manifest.unityEditorPath) {
+		add('license', false, 'license_probe_unavailable', 'Remote Unity license state is unknown because the manifest has no Editor path.',
+			'Set unityEditorPath to the installed Editor executable or verify licensing outside doctor.');
+	} else {
+		add('license', false, 'license_probe_unavailable', 'Remote Unity license state is unknown.',
+			'Resolve any preceding preflight failures and verify the installed Editor licensing client outside doctor.');
+	}
 	result.success = checks.every(check => check.state === 'pass');
 	if (options.format === 'json') {
 		stdout.write(JSON.stringify(result, null, 2) + '\n');
