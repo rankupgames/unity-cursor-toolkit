@@ -1,0 +1,114 @@
+{
+  "observedAt": "2026-12-06T18:04:45.131Z",
+  "candidateId": "coreclr-package-smoke",
+  "band": "Unity 7",
+  "editorVersion": "7000.0.0a16",
+  "platform": "Windows",
+  "architecture": "x64",
+  "requestedEditorVersion": "7000.0.0a16",
+  "observedEditorVersion": "7000.0.0a16",
+  "launched": true,
+  "passed": true,
+  "outcome": "passed",
+  "normalExitConfirmed": true,
+  "remainingOwnedPids": [],
+  "checks": [
+    {
+      "name": "activation",
+      "status": "pass"
+    },
+    {
+      "name": "handshake",
+      "status": "pass"
+    },
+    {
+      "name": "console",
+      "status": "pass"
+    },
+    {
+      "name": "mcp",
+      "status": "pass"
+    }
+  ],
+  "isolation": {
+    "disposableProject": true,
+    "defaultInstallActivationProven": false,
+    "port": "OS-selected fixture port",
+    "preferenceKeys": "two unique fixture-only keys before first import",
+    "handlerSource": {
+      "originalSha256": "e17d3106f78e6f0644631ea108e54ef827ebd49de34ef36d8b6f267438115899",
+      "fixtureSha256": "fc6cd95e4ca4295d06cb4991aca7599b055d4aa167ca95a429bf1d33f72b04a8",
+      "delta": "two preference key literals only"
+    }
+  },
+  "dependencies": {
+    "newtonsoft": "3.2.2 existing project cache, explicit fixture override of declared 3.2.1; no registry install",
+    "modules": "selected Editor built-in modules"
+  },
+  "coreClrAudit": {
+    "editorBuild": "7000.0.0a16_0745a91df592",
+    "channel": "alpha",
+    "readinessClaim": false,
+    "checks": [
+      {
+        "name": "consoleRoundTrip",
+        "status": "pass"
+      },
+      {
+        "name": "playModeEnter",
+        "status": "pass"
+      },
+      {
+        "name": "screenshot",
+        "status": "pass",
+        "detail": {
+          "bytes": 4100,
+          "width": 640,
+          "height": 480
+        }
+      },
+      {
+        "name": "playModeExit",
+        "status": "pass"
+      }
+    ],
+    "unsupportedApiWarnings": [
+      "Packages\\com.rankupgames.unity-cursor-toolkit\\Editor\\ThirdParty\\Unity-Unterm\\UntermExecuteCodeTools.cs(81,31): warning UAC0020: System.Reflection.Assembly.Load(byte[]) loads assembly into non-Unity AssemblyLoadContext and is not supported. Use Unity API instead.",
+      "Packages\\com.rankupgames.unity-cursor-toolkit\\Editor\\ThirdParty\\Unity-Unterm\\UntermExecuteCodeTools.cs(113,39): warning UAC0007: Assembly.Location returns \"\" in Unity as assemblies are loaded from stream. Use extension method 'Assembly.GetLoadedAssemblyPath()' instead.",
+      "Packages\\com.rankupgames.unity-cursor-toolkit\\Editor\\ThirdParty\\Unity-Unterm\\UntermExecuteCodeTools.cs(131,57): warning UAC0007: Assembly.Location returns \"\" in Unity as assemblies are loaded from stream. Use extension method 'Assembly.GetLoadedAssemblyPath()' instead.",
+      "Packages\\com.rankupgames.unity-cursor-toolkit\\Editor\\ThirdParty\\Unity-Unterm\\UntermExecuteCodeTools.cs(132,63): warning UAC0007: Assembly.Location returns \"\" in Unity as assemblies are loaded from stream. Use extension method 'Assembly.GetLoadedAssemblyPath()' instead.",
+      "Packages\\com.rankupgames.unity-cursor-toolkit\\Editor\\ThirdParty\\Unity-Unterm\\UntermRuntimeCapabilities.cs(20,29): warning UAC0005: AppDomain.GetAssemblies() in Unity may return already unloaded assemblies and result in errors or leaks. Use Unity APIs instead, such as 'CurrentAssemblies.GetLoadedAssemblies()' or 'TypeCache.GetTypesDerivedFrom()'.",
+      "Packages\\com.rankupgames.unity-cursor-toolkit\\Editor\\HotReload\\ILPatcher.cs(285,24): warning UAC0007: Assembly.Location returns \"\" in Unity as assemblies are loaded from stream. Use extension method 'Assembly.GetLoadedAssemblyPath()' instead.",
+      "Packages\\com.rankupgames.unity-cursor-toolkit\\Editor\\MCP\\StaticInventoryTool.cs(85,22): warning UAC0007: Assembly.Location returns \"\" in Unity as assemblies are loaded from stream. Use extension method 'Assembly.GetLoadedAssemblyPath()' instead."
+    ]
+  },
+  "pid": 4604,
+  "identityConfirmed": true,
+  "runtime": {
+    "isCoreCLR": true,
+    "hasDomainReload": false
+  },
+  "activation": {
+    "assembly": "UnityCursorToolkit.Editor",
+    "assemblyMvid": "b57d998e-bb08-4f6d-b2e9-fd9b7e81eee3",
+    "handlerCount": 18,
+    "automaticListenerObserved": false,
+    "runtime": {
+      "isCoreCLR": true,
+      "hasDomainReload": false
+    }
+  },
+  "listenerOwnerConfirmed": true,
+  "mcpExit": {
+    "code": 0,
+    "signal": null,
+    "spawnError": false
+  },
+  "editorExit": {
+    "code": 0,
+    "signal": null,
+    "spawnError": false
+  },
+  "ownedPreferencesAbsent": true,
+  "ownedPreferenceQueryConfirmed": true
+}

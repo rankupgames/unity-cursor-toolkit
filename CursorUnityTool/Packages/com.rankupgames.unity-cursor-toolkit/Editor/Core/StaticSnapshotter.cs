@@ -12,7 +12,7 @@ namespace UnityCursorToolkit.Core
 {
 	/// <summary>Opt-in fingerprints and latest-only transition diffs; no raw values or disk persistence.</summary>
 	[InitializeOnLoad]
-	internal static class StaticSnapshotter
+	internal static partial class StaticSnapshotter
 	{
 		private static StaticSnapshotState State => StaticSnapshotState.instance;
 		internal static int Revision { get; private set; }
