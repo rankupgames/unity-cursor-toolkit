@@ -5885,6 +5885,16 @@ async function testUnityCliAdapter() {
 		assert.strictEqual(result.stdout, version.stdout);
 		assert.strictEqual(result.stderr, record.stderr);
 	});
+	await testAsync('CLI reads recorded module status for the exact Editor', async () => {
+		for (const [editorVersion, expectedStatus] of [['6000.6.4f1', 'Available'], ['6000.3.9f1', 'Installed']]) {
+			const args = ['module', 'list', editorVersion];
+			const record = baseline.records.find(item => item.args.slice(0, 4).join(' ') === ['editors', ...args].join(' ') && item.args.includes('--format'));
+			assert.ok(record, 'Module list capture is missing for ' + editorVersion);
+			const result = await replay(record, 'editors', args);
+			assert.strictEqual(result.ok, true);
+			assert.strictEqual(result.data.find(entry => entry.id === 'android')?.status, expectedStatus);
+		}
+	});
 	const missingEditor = JSON.parse(fs.readFileSync(path.join(captures, '2026-10-08-cli-1.0.0-beta.12-windows-x64-missing-editor.json'), 'utf8'));
 	const acceptance = JSON.parse(fs.readFileSync(path.join(captures, '2026-11-30-cli-1.0.0-beta.12-windows-x64-acceptance.json'), 'utf8'));
 	test('fresh CLI acceptance capture omits the host GI cache path', () => {
