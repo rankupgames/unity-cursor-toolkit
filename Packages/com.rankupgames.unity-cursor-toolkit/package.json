@@ -1,6 +1,6 @@
 {
   "name": "com.rankupgames.unity-cursor-toolkit",
-  "version": "1.1.0",
+  "version": "1.1.289",
   "displayName": "Unity Cursor Toolkit",
   "description": "Editor and runtime tools for Cursor/VS Code integration: hot reload, MCP bridge, console forwarding, runtime game commands, debug adapter, and IL patching.",
   "unity": "2019.4",
