@@ -43,7 +43,17 @@ function error(result, code) {
 }
 async function main() {
 	await test('read-only execution refuses before capabilities or backend execution', async () => {
-		const f = fixture({ readOnly: true }); error(await f.provider.execute('run_tests', request), 'policy_refused'); assert.strictEqual(f.calls.length, 0); assert.strictEqual(f.cliCalls.length, 0);
+		const f = fixture({ readOnly: true });
+		for (const mode of ['EditMode', 'PlayMode']) {
+			for (const backend of ['auto', 'bridge', 'cli']) {
+				const result = await f.provider.execute('run_tests', { ...request, mode, backend });
+				error(result, 'policy_refused');
+				assert.strictEqual(result.mode, mode);
+				assert.ok(result.error.recovery.includes('dryRun=true'));
+			}
+		}
+		assert.strictEqual(f.calls.length, 0);
+		assert.strictEqual(f.cliCalls.length, 0);
 	});
 	await test('read-only dry-run and listing only discover with literal filters forwarded', async () => {
 		const f = fixture({ readOnly: true }), filter = { assembly: 'Tests.Editor', namespace: 'Acme', class: 'Acme.Tests.Case', test: 'Acme.Tests.Case.Test0', category: 'Fast' };

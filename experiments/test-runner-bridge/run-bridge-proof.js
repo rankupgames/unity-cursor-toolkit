@@ -156,6 +156,12 @@ async function run(editor, present) {
 			assert(list.tests.every(test => test.status === 'not_run' && test.durationMs === 0 && test.message === '' && test.stackTrace === ''));
 			assert(!list.error); assert(!fs.existsSync(path.join(proof, 'unexpected-cross-assembly')));
 			if (!listOnly) {
+			const nativeStarts = () => nativeEvents().filter(event => event.callback === 'runStarted' || event.callback === 'testStarted').length;
+			const startsBefore = nativeStarts();
+			const empty = await execute('run_tests', { mode: 'EditMode', filter: { test: 'BridgeProof.Scope.Arithmetic.NoSuchTest' } }, 'empty-selection-refused');
+			assert.equal(empty.status, 'error'); assert.equal(empty.error?.code, 'test_selection_empty');
+			assert.ok(empty.error.recovery); assert.deepEqual(empty.tests, []); assert.equal(empty.summary.total, 0);
+			assert.equal(nativeStarts(), startsBefore, 'An empty selection must not start a native run.');
 			const literalName = list.selection.find(name => name.includes('Literal[1].*')); assert(literalName);
 			const literal = await execute('run_tests', { mode: 'EditMode', filter: { assembly: 'UCT.Proof.EditMode', test: literalName, category: 'literal' } }, 'literal-metacharacter-name');
 			assert.equal(literal.status, 'completed'); assert.deepEqual(literal.selection, [literalName]); assert.equal(literal.summary.passed, 1);

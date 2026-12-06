@@ -137,8 +137,12 @@ async function main() {
    const list = tools.find(tool => tool.name === 'toolkit.list_tests'), run = tools.find(tool => tool.name === 'toolkit.run_tests');
    assert.strictEqual(list.annotations.readOnlyHint, true); assert.strictEqual(run.annotations.readOnlyHint, false);
    assert.deepStrictEqual(run.inputSchema.properties.backend.enum, ['auto', 'cli', 'bridge']);
-   const result = await runtime.handleRequest({ id: 1, method: 'tools/call', params: { name: 'run_tests', arguments: { projectPath, mode: 'EditMode' } } });
-   assert.strictEqual(result.isError, true); assert.strictEqual(JSON.parse(result.content[0].text).error.code, 'policy_refused'); assert.strictEqual(calls, 0);
+   for (const mode of ['EditMode', 'PlayMode']) {
+    const result = await runtime.handleRequest({ id: mode, method: 'tools/call', params: { name: 'run_tests', arguments: { projectPath, mode } } });
+    assert.strictEqual(result.isError, true);
+    assert.strictEqual(JSON.parse(result.content[0].text).error.code, 'policy_refused');
+   }
+   assert.strictEqual(calls, 0);
   } finally { runtime.dispose(); }
  });
  await test('batch calls cannot bypass test policy through the internal Editor tool', async () => {
