@@ -8,7 +8,7 @@ const { generateLaunchJson } = require('../out/debug/launchJsonGenerator');
 
 const MONO_EDITOR = { name: 'Attach to Unity Editor', type: 'unityCursorToolkit.debug', request: 'attach', debugPort: 56000 };
 const MONO_PLAYER = { name: 'Attach to Unity Player', type: 'unityCursorToolkit.debug', request: 'attach', debugPort: 56000 };
-const CORECLR_EDITOR = { name: 'Attach to Unity Editor (CoreCLR)', type: 'unity-coreclr', request: 'attach', projectPath: '${workspaceFolder}' };
+const CORECLR_EDITOR = { name: 'Attach to Unity Editor (CoreCLR)', type: 'unity-coreclr', request: 'attach' };
 const CORECLR_PLAYER = { name: 'Attach to Unity Player (CoreCLR)', type: 'unity-coreclr', request: 'attach', target: 'player' };
 const MONO = [MONO_EDITOR, MONO_PLAYER];
 const CORECLR = [CORECLR_EDITOR, CORECLR_PLAYER];

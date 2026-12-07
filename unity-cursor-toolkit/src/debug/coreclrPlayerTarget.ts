@@ -224,6 +224,7 @@ function describeTarget(target: CoreClrPlayerTarget): string {
 const listWindowsProcessesByImage: PlayerProcessLister = imageName => new Promise((resolve, reject) => {
 	const script = [
 		"$ErrorActionPreference = 'Stop'",
+		'[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
 		"$items = @(Get-CimInstance -ClassName Win32_Process -Filter (\"Name = '\" + $env:UCT_PLAYER_IMAGE + \"'\") | ForEach-Object {",
 		'  [pscustomobject]@{ processId = [int]$_.ProcessId; executablePath = $_.ExecutablePath;',
 		"    startedAt = if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().ToString('o') } else { $null } } })",

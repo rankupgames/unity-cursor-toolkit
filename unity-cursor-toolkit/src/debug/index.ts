@@ -11,6 +11,7 @@ import type { ICommandSender, IModule, ModuleContext, IStatusBarContributor, Qui
 import { UnityDebugAdapterDescriptorFactory } from './debugAdapter';
 import { CORECLR_DEBUG_TYPE, CoreClrDebugAdapterDescriptorFactory, resolveCoreClrAttachTarget, resolveCoreClrDebugConfiguration, resolveCoreClrPlayerDebugConfiguration } from './coreclrDebugAdapter';
 import { acquireCoreClrDebugger } from './coreclrDebuggerAcquisition';
+import { sameProjectPath } from './coreclrDebugSession';
 import { assertCoreClrPlayerHost } from './coreclrPlayerTarget';
 import { generateLaunchJson, UNITY_CORECLR_EDITOR_ATTACH_NAME, UNITY_EDITOR_ATTACH_NAME } from './launchJsonGenerator';
 import { getLinkedProjectPath } from '../project/index';
@@ -184,10 +185,14 @@ export class DebugModule implements IModule {
 				void vscode.window.showWarningMessage('Save or revert changes to .vscode/launch.json, then retry Attach Debugger.');
 			}
 			if (preparation !== 'ready') return;
-			await vscode.debug.startDebugging(
-				vscode.workspace.getWorkspaceFolder(vscode.Uri.file(projectPath)),
-				attachName
-			);
+			const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(projectPath));
+			// VS Code finds a named configuration only in a workspace folder's launch.json.
+			// A linked project nested inside a folder needs the configuration object.
+			const coreClrByObject = attachName === UNITY_CORECLR_EDITOR_ATTACH_NAME
+				&& (folder == null || !sameProjectPath(folder.uri.fsPath, projectPath));
+			await vscode.debug.startDebugging(folder, coreClrByObject
+				? { name: attachName, type: CORECLR_DEBUG_TYPE, request: 'attach' }
+				: attachName);
 		});
 
 		ctx.registerCommand(SET_OPTIMIZATION, async () => {

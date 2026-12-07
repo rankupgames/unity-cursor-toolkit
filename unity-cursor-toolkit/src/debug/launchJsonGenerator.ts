@@ -36,8 +36,7 @@ const UNITY_PLAYER_CONFIG = {
 const UNITY_CORECLR_EDITOR_CONFIG = {
 	name: UNITY_CORECLR_EDITOR_ATTACH_NAME,
 	type: CORECLR_DEBUG_TYPE,
-	request: 'attach',
-	projectPath: '${workspaceFolder}'
+	request: 'attach'
 };
 
 const UNITY_CORECLR_PLAYER_CONFIG = {

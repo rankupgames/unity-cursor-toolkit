@@ -74,7 +74,7 @@ Entries with an existing name are never changed.
 | Runtime | Generated entries |
 | --- | --- |
 | Mono | `Attach to Unity Editor` and `Attach to Unity Player`, type `unityCursorToolkit.debug`, `debugPort` 56000 |
-| CoreCLR | `Attach to Unity Editor (CoreCLR)` with `projectPath` `${workspaceFolder}`, and `Attach to Unity Player (CoreCLR)` with `target: "player"`. Both use `unity-coreclr`. |
+| CoreCLR | `Attach to Unity Editor (CoreCLR)`, which takes the project from the verified connection, and `Attach to Unity Player (CoreCLR)` with `target: "player"`. Both use `unity-coreclr`. |
 | Undetermined | Both Editor and Player entries for each runtime |
 
 For the validated versions and player build settings, see [CoreCLR Debugger](CORECLR_DEBUGGER.md).

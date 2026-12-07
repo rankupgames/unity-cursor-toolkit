@@ -391,8 +391,7 @@
             "body": {
               "type": "unity-coreclr",
               "request": "attach",
-              "name": "Attach to Unity Editor (CoreCLR)",
-              "projectPath": "^\"\\${workspaceFolder}\""
+              "name": "Attach to Unity Editor (CoreCLR)"
             }
           },
           {

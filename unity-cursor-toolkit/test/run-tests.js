@@ -646,6 +646,12 @@ async function testRuntimeConsumers() {
 			assert.strictEqual(started[2][1], coreClrName);
 			assert.deepStrictEqual(JSON.parse(fs.readFileSync(launchPath, 'utf8')).configurations.map(config => config.name),
 				['Custom', coreClrName, 'Attach to Unity Player (CoreCLR)']);
+			const parentFolder = { uri: vscode.Uri.file(path.dirname(tmpDir)) };
+			vscode.workspace.getWorkspaceFolder = () => parentFolder;
+			await attach();
+			assert.strictEqual(started.length, 4);
+			assert.strictEqual(started[3][0], parentFolder);
+			assert.deepStrictEqual(started[3][1], { name: coreClrName, type: 'unity-coreclr', request: 'attach' });
 			const coreClrProvider = providers.get('unity-coreclr');
 			const manifest = require('../package.json');
 			const contribution = manifest.contributes.debuggers.find(debuggerType => debuggerType.type === 'unity-coreclr');
