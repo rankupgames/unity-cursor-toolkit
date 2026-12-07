@@ -27,7 +27,10 @@ using UnityEditor.Profiling;
 
 namespace UnityCursorToolkit
 {
+#if UNITY_2020_1_OR_NEWER
+	// FilePathAttribute is internal before 2020.1, so 2019.4 keeps these settings for the session only.
 	[FilePath("ProjectSettings/UnityCursorToolkitProfilerSnapshotSettings.asset", FilePathAttribute.Location.ProjectFolder)]
+#endif
 	internal sealed class ProfilerSnapshotSettings : ScriptableSingleton<ProfilerSnapshotSettings>
 	{
 		[SerializeField] private bool enabled = true;
@@ -52,7 +55,9 @@ namespace UnityCursorToolkit
 
 		internal void SaveSettings()
 		{
+#if UNITY_2020_1_OR_NEWER
 			Save(true);
+#endif
 			ProfilerSessionRecorder.ApplySettings();
 		}
 
