@@ -16,7 +16,9 @@ The runner supports Windows process and listener ownership checks. The macOS can
 
 The 2019.4 candidate is 2019.4.41f1 (fb553f8fdd6c), which fixes CVE-2025-59489. [Unity security advisory](https://unity.com/security/sept-2025-01)
 
-On 2026-12-07, both 2019.4.40f1 and the patched 2019.4.41f1 rejected the DEV-3 license before package compilation. The 2019.4 band remains untested.
+On 2026-12-07, both 2019.4.40f1 and the patched 2019.4.41f1 rejected the DEV-3 license before package compilation. The bundled Licensing Client fails its signature check (Error 10), and Unity falls back to legacy licensing, which needs a `Unity_lic.ulf`.
+
+On the same date, the Runtime and Editor assemblies compiled with Unity's bundled Roslyn against the 2019.4.41f1 reference assemblies (C# 7.3, .NET Standard 2.0 Runtime, .NET 4.x Editor). `TestRunnerIntegration.Editor` was not compiled. This proves compilation only. In 2019.4, profiler snapshot settings last for the session only, because `FilePathAttribute` is internal before 2020.1. The 2019.4 band remains runtime-untested.
 
 Candidate `unity-7000-a16-windows-local` selects patched Unity 7000.0.0a16 (`0745a91df592`). When a matrix candidate declares `editorRevision`, the local runner checks the exact executable product version before launch and records it in the result. The matrix importer requires that same product version for a pinned candidate.
 
