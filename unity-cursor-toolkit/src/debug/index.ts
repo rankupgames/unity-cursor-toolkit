@@ -193,7 +193,8 @@ export class DebugModule implements IModule {
 			const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(projectPath));
 			// VS Code finds a named configuration only in a workspace folder's launch.json.
 			// A nested linked project without a saved folder profile needs the configuration object.
-			const folderProfiles = vscode.workspace.getConfiguration('launch', folder?.uri).get<readonly { name?: unknown }[]>('configurations', []);
+			const folderProfiles = vscode.workspace.getConfiguration('launch', folder?.uri)
+				.inspect<readonly { name?: unknown }[]>('configurations')?.workspaceFolderValue ?? [];
 			const coreClrByObject = attachName === UNITY_CORECLR_EDITOR_ATTACH_NAME
 				&& (folder == null || !sameProjectPath(folder.uri.fsPath, projectPath))
 				&& !folderProfiles.some(profile => profile?.name === attachName);

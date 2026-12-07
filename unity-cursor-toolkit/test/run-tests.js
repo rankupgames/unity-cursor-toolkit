@@ -69,6 +69,7 @@ const vscode = {
 	workspace: {
 		getConfiguration: () => ({
 			get: (key, defaultVal) => defaultVal,
+			inspect: () => undefined,
 			update: async () => {}
 		}),
 		workspaceFolders: null,
@@ -654,14 +655,18 @@ async function testRuntimeConsumers() {
 			assert.deepStrictEqual(started[3][1], { name: coreClrName, type: 'unity-coreclr', request: 'attach', projectPath: tmpDir });
 			const originalGetConfiguration = vscode.workspace.getConfiguration;
 			vscode.workspace.getConfiguration = section => section === 'launch'
-				? { get: () => [{ name: coreClrName, preLaunchTask: 'Prepare Game' }] }
+				? { inspect: () => launchProfiles }
 				: originalGetConfiguration(section);
+			let launchProfiles = { workspaceValue: [{ name: coreClrName }] };
 			try {
+				await attach();
+				assert.deepStrictEqual(started[4][1], { name: coreClrName, type: 'unity-coreclr', request: 'attach', projectPath: tmpDir });
+				launchProfiles = { workspaceFolderValue: [{ name: coreClrName, preLaunchTask: 'Prepare Game' }] };
 				await attach();
 			} finally {
 				vscode.workspace.getConfiguration = originalGetConfiguration;
 			}
-			assert.strictEqual(started[4][1], coreClrName);
+			assert.strictEqual(started[5][1], coreClrName);
 			const coreClrProvider = providers.get('unity-coreclr');
 			const otherProject = path.join(path.dirname(tmpDir), `${path.basename(tmpDir)}-other`);
 			fs.mkdirSync(path.join(otherProject, 'ProjectSettings'), { recursive: true });
