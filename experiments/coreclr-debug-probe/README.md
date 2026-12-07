@@ -14,7 +14,15 @@ Use netcoredbg release 3.2.0-1092, published 2026-06-25, source commit 9744e1f05
 
 Pass an existing verified download directory containing netcoredbg-win64.zip, LICENSE, and unpacked/netcoredbg/netcoredbg.exe. No download or machine path is built into the runner:
 
-    node experiments/coreclr-debug-probe/run-debug-probe.js --unity <Unity.exe> --version 7000.0.0a7 --debugger-root <verified-directory>
+    node experiments/coreclr-debug-probe/run-debug-probe.js --unity <Unity.exe> --version 7000.0.0a16 --debugger-root <verified-directory>
+
+Append `--debugger dncdbg` to use [DNCDbg v1.3.0](https://github.com/viewizard/dncdbg/releases/tag/v1.3.0) (MIT, source `7b4e1600b1f20aaff71c0f204a2ccafec8766f7b`). This release discovers the runtime through `RegisterForRuntimeStartup`. Keep the Windows x64 release archive, `LICENSE`, and `THIRD-PARTY-NOTICES.md` in the debugger root and extract `dncdbg.exe` and `dbgshim.dll` under `unpacked/dncdbg/`. The runner checks all three SHA-256 digests before launch and gives DNCDbg 60 seconds each for runtime startup and DAP request execution. It runs the player proof after the Editor proof passes.
+
+Append `--observe-late-attach` to run an Editor-only diagnostic. After `configurationDone` returns `0x80004005`, the runner keeps the debugger connected and checks threads and the breakpoint after 10 seconds and, if needed, after 60 seconds. The feasibility gate still requires a passing Editor and player run.
+
+Append `--startup-debugger-wait` to test Unity's `-wait-for-managed-debugger` argument on the Editor. The runner attaches to its own PID after the log reports the wait or CoreCLR initialization before code reload. If the Editor remains held at startup after the normal exit deadline, the runner terminates its fixture process and records a failed run.
+
+After `npm run compile` in `unity-cursor-toolkit/`, use `--debugger dncdbg --toolkit-adapter` to run the proof through the compiled toolkit debug session, or `--toolkit-editor-adapter` for the Editor only. The full run exercises Development Player discovery and verifies the process identity again before attaching.
 
 The runner checks Windows x64 and exact product metadata for the selected Editor. It accepts 7000.0.0a7 (`581996e1a8f7`), 7000.0.0a16 (`0745a91df592`), and 7000.0.0a23 (`44b2333ec962`). The Windows build support must include `win64_player_development_coreclr`. The runner records the target’s core library, runtime version, Unity version, process architecture, and optimization before attaching. An identity mismatch stops the attempt.
 
@@ -31,9 +39,9 @@ The debugger uses DAP over standard input/output, with no TCP port. It receives 
 
 Only UCT_DEBUG_EVIDENCE and UCT_DEBUG_BUILD_RESULT are added to the target environment. Existing DOTNET/COMPlus diagnostic enablement variables are recorded individually, without copying the whole inherited environment. No diagnostic or JIT override is silently added.
 
-Startup and player build each have a 180-second deadline. DAP requests have a 10-second deadline, attach 30 seconds. The target exits normally after a stop file or 90 seconds; paused targets must first be detached/resumed. Failure cleanup sends detach, closes debugger input, then requests normal EditorApplication.Exit/Application.Quit. If a process remains live, the runner preserves its disposable project and reports it; it never closes a user project or claims successful cleanup.
+Editor startup has a 300-second deadline. Player startup and build have 180 seconds each. The client waits 10 seconds for most DAP requests and up to 30 seconds for netcoredbg attach or 65 seconds for DNCDbg attach. The target exits normally after a stop file or 90 seconds. Paused targets must first be detached or resumed. Failure cleanup sends detach, closes debugger input, then requests normal EditorApplication.Exit/Application.Quit. If a process remains live, the runner preserves its disposable project and reports it.
 
-Results are local under `results/unity7-netcoredbg-<UTC timestamp>/`. The runner writes `observation.json`, Editor and player DAP JSONL, engine output, the build result, and sanitized Unity logs. It retains the disposable project for inspection. Stop until both targets demonstrate all required behaviors and exit normally. A pass applies to the tested Editor and debugger pair.
+Results are local under `results/unity7-<debugger>-<UTC timestamp>/`. The runner writes `observation.json`, Editor and player DAP JSONL, engine output, the build result, and sanitized Unity logs. It retains the disposable project for inspection. A pass requires both targets to demonstrate all required behaviors and exit normally and applies to the tested Editor and debugger pair.
 
 Recorded outcome, 2026-10-08
 ----------------------------
@@ -56,3 +64,19 @@ The Windows x64 follow-up used Unity `7000.0.0a16` (`0745a91df592`) and the same
 The same debugger on the same host attached to disposable standard .NET `10.0.10` and `10.0.11` console processes, enumerated threads, and detached. Both targets and the debugger exited with code 0. That verifies the debugger can attach to ordinary .NET on this host. The cause of the Unity attach failure remains undetermined. [Microsoft .NET 10 release metadata](https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json)
 
 Unity `7000.0.0a23` (`44b2333ec962`) reproduced the result on Windows x64 with the same netcoredbg release. The signed Editor and the `Development|AllowDebugging` Win64 player both reported CoreCLR `10.0.10`. The player build succeeded with zero errors. Both debugger sessions returned `0x80004005` at `configurationDone`. Both targets exited with `0xC0000354`, and the debugger processes exited with code 0. Neither session reached a breakpoint or verified detach. [Unity a23 release notes](https://unity.com/releases/editor/alpha/7000.0.0a23)
+
+Editor diagnostics, 2026-12-07
+-------------------------------
+
+Windows x64 Unity `7000.0.0a16` (`0745a91df592`) and netcoredbg `3.2.0-1092` still returned `0x80004005` at `configurationDone`. With `--observe-late-attach`, no attach events arrived during the 60-second window. The debugger refused both thread requests, and the breakpoint stayed pending. [Late-attach observation](results/unity7-netcoredbg-2026-12-07T08-44-20-436Z/observation.json)
+
+With `--startup-debugger-wait`, the Editor reached CoreCLR initialization before code reload and did not log the expected PID marker. A run that waited for the marker timed out before starting the debugger. The rerun requested attachment at the logged CoreCLR startup phase and received the same configuration error with no attach events. Both debugger attempts left the Editor with exit code `0xC0000354` and zero owned processes remaining. The netcoredbg feasibility decision remains Stop. [Startup observation](results/unity7-netcoredbg-2026-12-07T08-52-33-843Z/observation.json)
+
+DNCDbg outcome, 2026-12-07
+--------------------------
+
+Proceed with local integration for DNCDbg v1.3.0 on Windows x64 Unity `7000.0.0a16` (`0745a91df592`). The first attach reached the process and streamed modules, then DNCDbg's DAP request expired at 15 seconds. The run with 60-second debugger deadlines verified attach, a source breakpoint, all three step operations, locals `seed=7`, `value=10`, `input=20`, and detach on the Editor and the Win64 `Development|AllowDebugging` player. Both targets continued after detach, returned `25`, and exited with code 0. Both debugger processes also exited with code 0. [Timed-out attach](results/unity7-dncdbg-2026-12-07T09-15-19-065Z/observation.json) · [Passing Editor and player proof](results/unity7-dncdbg-2026-12-07T09-18-06-773Z/observation.json)
+
+The compiled toolkit debug session passed the same Editor behavior checks. The fixture returned `25` after detach, and both the Editor and the debugger exited with code 0. [Toolkit Editor adapter proof](results/unity7-dncdbg-2026-12-07T09-33-28-117Z/observation.json)
+
+The full toolkit run passed on both targets. Player discovery confirmed the exact executable, build GUID, PID and process start time, and the adapter verified the player again before attach. All seven debugger checks passed on each target and each target and debugger exited with code 0. [Toolkit Editor and Player adapter proof](results/unity7-dncdbg-2026-12-07T09-46-12-380Z/observation.json)

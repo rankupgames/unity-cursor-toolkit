@@ -69,6 +69,7 @@ const vscode = {
 	workspace: {
 		getConfiguration: () => ({
 			get: (key, defaultVal) => defaultVal,
+			inspect: () => undefined,
 			update: async () => {}
 		}),
 		workspaceFolders: null,
@@ -487,7 +488,10 @@ async function testRuntimeConsumers() {
 		let linkedProject = expectedProject;
 		const config = { name: 'Attach to Unity Editor', type: 'unityCursorToolkit.debug', request: 'attach' };
 		project.getLinkedProjectPath = () => linkedProject;
-		vscode.debug.registerDebugConfigurationProvider = (_, value) => { provider = value; return { dispose() {} }; };
+		vscode.debug.registerDebugConfigurationProvider = (type, value) => {
+			if (type === 'unityCursorToolkit.debug') provider = value;
+			return { dispose() {} };
+		};
 		vscode.window.showQuickPick = async (choices) => { assert.deepStrictEqual(choices, ['Debug', 'Release']); return 'Debug'; };
 		vscode.window.showWarningMessage = async message => warnings.push(message);
 		vscode.window.showErrorMessage = async message => errors.push(message);
@@ -563,12 +567,12 @@ async function testRuntimeConsumers() {
 		const originalDocuments = vscode.workspace.textDocuments;
 		const originalMkdir = fs.promises.mkdir;
 		const commands = new Map(), started = [], errors = [], warnings = [];
-		let provider;
+		const providers = new Map();
 		let linkedProject = tmpDir;
 		const launchPath = path.join(tmpDir, '.vscode', 'launch.json');
 		const editorConfig = { name: 'Attach to Unity Editor', type: 'unityCursorToolkit.debug', request: 'attach' };
 		project.getLinkedProjectPath = () => linkedProject;
-		vscode.debug.registerDebugConfigurationProvider = (_, value) => { provider = value; return { dispose() {} }; };
+		vscode.debug.registerDebugConfigurationProvider = (type, value) => { providers.set(type, value); return { dispose() {} }; };
 		vscode.debug.startDebugging = async (...args) => { started.push(args); return true; };
 		vscode.workspace.getWorkspaceFolder = uri => uri.fsPath === tmpDir ? { uri } : undefined;
 		vscode.window.showErrorMessage = async message => errors.push(message);
@@ -581,6 +585,7 @@ async function testRuntimeConsumers() {
 				commandSender: { request: async () => ({ result: { success: true, editorVersion: '6000.3.9f1', mode: 'Debug' } }) }
 			});
 			const attach = commands.get('unity-cursor-toolkit.debug.attach');
+			const provider = providers.get('unityCursorToolkit.debug');
 			conn.acceptProjectInfo({}, path.join(tmpDir, 'other-project'));
 			const resolved = await provider.resolveDebugConfiguration(undefined, { ...editorConfig });
 			await attach();
@@ -632,6 +637,58 @@ async function testRuntimeConsumers() {
 			assert.strictEqual(started.length, 2);
 			assert.deepStrictEqual(JSON.parse(fs.readFileSync(launchPath, 'utf8')).configurations.map(config => config.name),
 				['Custom', editorConfig.name, 'Attach to Unity Player']);
+
+			fs.writeFileSync(launchPath, savedEdits);
+			conn.disconnect();
+			conn.acceptProjectInfo({ editorPid: 9020, runtime: { isCoreCLR: true, hasDomainReload: false } }, tmpDir);
+			await attach();
+			assert.strictEqual(started.length, 3);
+			const coreClrName = 'Attach to Unity Editor (CoreCLR)';
+			assert.strictEqual(started[2][1], coreClrName);
+			assert.deepStrictEqual(JSON.parse(fs.readFileSync(launchPath, 'utf8')).configurations.map(config => config.name),
+				['Custom', coreClrName, 'Attach to Unity Player (CoreCLR)']);
+			const parentFolder = { uri: vscode.Uri.file(path.dirname(tmpDir)) };
+			vscode.workspace.getWorkspaceFolder = () => parentFolder;
+			await attach();
+			assert.strictEqual(started.length, 4);
+			assert.strictEqual(started[3][0], parentFolder);
+			assert.deepStrictEqual(started[3][1], { name: coreClrName, type: 'unity-coreclr', request: 'attach', projectPath: tmpDir });
+			const originalGetConfiguration = vscode.workspace.getConfiguration;
+			vscode.workspace.getConfiguration = section => section === 'launch'
+				? { inspect: () => launchProfiles }
+				: originalGetConfiguration(section);
+			let launchProfiles = { workspaceValue: [{ name: coreClrName }] };
+			try {
+				await attach();
+				assert.deepStrictEqual(started[4][1], { name: coreClrName, type: 'unity-coreclr', request: 'attach', projectPath: tmpDir });
+				launchProfiles = { workspaceFolderValue: [{ name: coreClrName, preLaunchTask: 'Prepare Game' }] };
+				await attach();
+			} finally {
+				vscode.workspace.getConfiguration = originalGetConfiguration;
+			}
+			assert.strictEqual(started[5][1], coreClrName);
+			const coreClrProvider = providers.get('unity-coreclr');
+			const otherProject = path.join(path.dirname(tmpDir), `${path.basename(tmpDir)}-other`);
+			fs.mkdirSync(path.join(otherProject, 'ProjectSettings'), { recursive: true });
+			fs.writeFileSync(path.join(otherProject, 'ProjectSettings', 'ProjectVersion.txt'), 'm_EditorVersion: 7000.0.0a16\n');
+			try {
+				const unscoped = { name: coreClrName, type: 'unity-coreclr', request: 'attach' };
+				assert.strictEqual(await coreClrProvider.resolveDebugConfigurationWithSubstitutedVariables({ uri: vscode.Uri.file(otherProject) }, { ...unscoped }), undefined);
+				assert.match(errors.at(-1), /not the connected Unity project/);
+				assert.deepStrictEqual(await coreClrProvider.resolveDebugConfigurationWithSubstitutedVariables(parentFolder, { ...unscoped }),
+					{ ...unscoped, processId: 9020, projectPath: tmpDir });
+			} finally {
+				fs.rmSync(otherProject, { recursive: true, force: true });
+			}
+			const manifest = require('../package.json');
+			const contribution = manifest.contributes.debuggers.find(debuggerType => debuggerType.type === 'unity-coreclr');
+			assert.ok(manifest.activationEvents.includes('onDebugResolve:unity-coreclr'));
+			assert.strictEqual(contribution.configurationSnippets[0].body.name, coreClrName);
+			const coreClrConfig = { name: coreClrName, type: 'unity-coreclr', request: 'attach', projectPath: tmpDir };
+			assert.deepStrictEqual(await coreClrProvider.resolveDebugConfigurationWithSubstitutedVariables(undefined, coreClrConfig),
+				{ ...coreClrConfig, processId: 9020 });
+			assert.strictEqual(await coreClrProvider.resolveDebugConfigurationWithSubstitutedVariables(undefined, { ...coreClrConfig, processId: 9021 }), undefined);
+			assert.match(errors.at(-1), /not the connected Unity Editor/);
 		} finally {
 			await module.deactivate();
 			conn.dispose();
@@ -741,6 +798,12 @@ function testCapabilityMatrix() {
 		};
 		const matrix = generateMatrix(['isCoreCLR', 'hasDomainReload'], config);
 		assert.strictEqual(validateCompatibilityReport(valid, matrix).id, 'mono-windows');
+		const pinnedMatrix = generateMatrix(['isCoreCLR', 'hasDomainReload'], {
+			...config,
+			ci: { include: [{ ...config.ci.include[0], editorRevision: '7a9955a4f2fa' }] }
+		});
+		assert.strictEqual(validateCompatibilityReport({ ...valid, observedEditorBuild: '6000.3.9f1_7a9955a4f2fa' }, pinnedMatrix).id, 'mono-windows');
+		assert.throws(() => validateCompatibilityReport({ ...valid, observedEditorBuild: '6000.3.9f1_000000000000' }, pinnedMatrix), /revision/);
 		for (const mutate of [
 			r => { r.editorVersion = '6000.3.25f1'; }, r => { r.platform = 'macOS'; }, r => { r.band = 'Core'; },
 			r => { r.runtime.isCoreCLR = 'false'; }, r => { delete r.runtime.hasDomainReload; },
@@ -3856,7 +3919,7 @@ async function testLaunchJsonGenerator() {
 
 	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-test-'));
 
-	await testAsync('concurrent first-use calls create one launch.json with two Unity configs', async () => {
+	await testAsync('concurrent first-use calls create one launch.json with both runtimes when undetermined', async () => {
 		const projectPath = path.join(tmpDir, 'p1');
 		fs.mkdirSync(projectPath, { recursive: true });
 
@@ -3867,12 +3930,14 @@ async function testLaunchJsonGenerator() {
 
 		const content = JSON.parse(fs.readFileSync(launchPath, 'utf-8'));
 		assert.strictEqual(content.version, '0.2.0');
-		assert.strictEqual(content.configurations.length, 2);
+		assert.strictEqual(content.configurations.length, 4);
 		assert.strictEqual(content.configurations[0].name, 'Attach to Unity Editor');
 		assert.strictEqual(content.configurations[0].type, 'unityCursorToolkit.debug');
 		assert.strictEqual(content.configurations[0].request, 'attach');
 		assert.strictEqual(content.configurations[0].debugPort, 56000);
 		assert.strictEqual(content.configurations[1].name, 'Attach to Unity Player');
+		assert.strictEqual(content.configurations[2].type, 'unity-coreclr');
+		assert.strictEqual(content.configurations[3].target, 'player');
 	});
 
 	await testAsync('merges into existing launch.json without duplicating', async () => {
@@ -3891,10 +3956,12 @@ async function testLaunchJsonGenerator() {
 		await generateLaunchJson(projectPath);
 
 		const content = JSON.parse(fs.readFileSync(path.join(vscodePath, 'launch.json'), 'utf-8'));
-		assert.strictEqual(content.configurations.length, 3);
+		assert.strictEqual(content.configurations.length, 5);
 		const names = content.configurations.map(c => c.name);
 		assert.ok(names.includes('My Custom Config'), 'Preserves custom config');
 		assert.ok(names.includes('Attach to Unity Player'), 'Adds missing Player config');
+		assert.ok(names.includes('Attach to Unity Editor (CoreCLR)'), 'Adds missing CoreCLR config');
+		assert.ok(names.includes('Attach to Unity Player (CoreCLR)'), 'Adds missing CoreCLR Player config');
 	});
 
 	await testAsync('no-op when all Unity configs already exist', async () => {
@@ -3906,7 +3973,9 @@ async function testLaunchJsonGenerator() {
 			version: '0.2.0',
 			configurations: [
 				{ name: 'Attach to Unity Editor', type: 'unityCursorToolkit.debug', request: 'attach' },
-				{ name: 'Attach to Unity Player', type: 'unityCursorToolkit.debug', request: 'attach' }
+				{ name: 'Attach to Unity Player', type: 'unityCursorToolkit.debug', request: 'attach' },
+				{ name: 'Attach to Unity Editor (CoreCLR)', type: 'unity-coreclr', request: 'attach' },
+				{ name: 'Attach to Unity Player (CoreCLR)', type: 'unity-coreclr', request: 'attach', target: 'player' }
 			]
 		});
 		fs.writeFileSync(path.join(vscodePath, 'launch.json'), original);
@@ -3953,7 +4022,8 @@ async function testLaunchJsonGenerator() {
 		assert.deepStrictEqual(merged.compounds, [{ name: 'Workspace', configurations: ['Attach to Unity Editor'] }]);
 		assert.strictEqual(merged.version, '0.2.0');
 		assert.deepStrictEqual(merged.configurations.map(config => [config.name, config.debugPort]),
-			[['Attach to Unity Editor', 56031], ['Attach to Unity Player', 56000]]);
+			[['Attach to Unity Editor', 56031], ['Attach to Unity Player', 56000], ['Attach to Unity Editor (CoreCLR)', undefined],
+				['Attach to Unity Player (CoreCLR)', undefined]]);
 		await generateLaunchJson(projectPath);
 		assert.strictEqual(fs.readFileSync(launch, 'utf8'), updated);
 	});

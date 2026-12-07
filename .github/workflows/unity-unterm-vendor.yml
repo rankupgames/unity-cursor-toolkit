@@ -145,9 +145,10 @@ jobs:
         run: |
           if ([string]::IsNullOrWhiteSpace($env:UNITY_CURSOR_TOOLKIT_UNITY_PATH) -or -not (Test-Path -LiteralPath $env:UNITY_CURSOR_TOOLKIT_UNITY_PATH -PathType Leaf)) { throw 'UNITY_6000_3_9F1_WINDOWS_EDITOR_PATH must point to an installed, activated Unity Editor' }
           $version = (Get-Item -LiteralPath $env:UNITY_CURSOR_TOOLKIT_UNITY_PATH).VersionInfo.ProductVersion
-          $requiredVersion = ((Get-Content -Raw -LiteralPath './capability-matrix.json' | ConvertFrom-Json).ci.include | Where-Object { $_.id -eq $env:GITHUB_JOB }).editorVersion
-          if ([string]::IsNullOrWhiteSpace($requiredVersion)) { throw 'The configured CI Editor version is missing' }
-          if ($version -ne "${requiredVersion}_7a9955a4f2fa") { throw "Unity Editor version is $version; ${requiredVersion}_7a9955a4f2fa is required" }
+          $candidate = (Get-Content -Raw -LiteralPath './capability-matrix.json' | ConvertFrom-Json).ci.include | Where-Object { $_.id -eq $env:GITHUB_JOB }
+          if ([string]::IsNullOrWhiteSpace($candidate.editorVersion) -or [string]::IsNullOrWhiteSpace($candidate.editorRevision)) { throw 'The configured CI Editor version or revision is missing' }
+          $requiredBuild = "$($candidate.editorVersion)_$($candidate.editorRevision)"
+          if ($version -ne $requiredBuild) { throw "Unity Editor version is $version; $requiredBuild is required" }
           $unityProcesses = @(Get-CimInstance Win32_Process -Filter "Name = 'Unity.exe'")
           if ($unityProcesses | Where-Object { [string]::IsNullOrWhiteSpace($_.ExecutablePath) -or $_.ExecutablePath -match '[\\/]Editor[\\/]Unity\.exe$' }) { throw 'An existing Unity Editor is running or its path cannot be verified. Leave it open and run this check after normal save and quit' }
 
@@ -181,21 +182,22 @@ jobs:
       cancel-in-progress: false
     environment: unity-ci
     env:
-      UNITY_LEGACY_PATH: ${{ vars.UNITY_2019_4_40F1_WINDOWS_EDITOR_PATH }}
+      UNITY_LEGACY_PATH: ${{ vars.UNITY_2019_4_41F1_WINDOWS_EDITOR_PATH }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
 
-      - name: Require activated Unity 2019.4.40f1 host
+      - name: Require activated Unity 2019.4.41f1 host
         shell: pwsh
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:UNITY_LEGACY_PATH) -or -not (Test-Path -LiteralPath $env:UNITY_LEGACY_PATH -PathType Leaf)) { throw 'UNITY_2019_4_40F1_WINDOWS_EDITOR_PATH must point to an installed, activated Unity Editor' }
+          if ([string]::IsNullOrWhiteSpace($env:UNITY_LEGACY_PATH) -or -not (Test-Path -LiteralPath $env:UNITY_LEGACY_PATH -PathType Leaf)) { throw 'UNITY_2019_4_41F1_WINDOWS_EDITOR_PATH must point to an installed, activated Unity Editor' }
           $version = (Get-Item -LiteralPath $env:UNITY_LEGACY_PATH).VersionInfo.ProductVersion
           $matrixPath = Join-Path $env:GITHUB_WORKSPACE 'unity-cursor-toolkit/capability-matrix.json'
-          $requiredVersion = ((Get-Content -Raw -LiteralPath $matrixPath | ConvertFrom-Json).ci.include | Where-Object { $_.id -eq $env:GITHUB_JOB }).editorVersion
-          if ([string]::IsNullOrWhiteSpace($requiredVersion)) { throw 'The configured CI Editor version is missing' }
-          if ($version -ne "${requiredVersion}_ffc62b691db5") { throw "Unity Editor version is $version; ${requiredVersion}_ffc62b691db5 is required" }
+          $candidate = (Get-Content -Raw -LiteralPath $matrixPath | ConvertFrom-Json).ci.include | Where-Object { $_.id -eq $env:GITHUB_JOB }
+          if ([string]::IsNullOrWhiteSpace($candidate.editorVersion) -or [string]::IsNullOrWhiteSpace($candidate.editorRevision)) { throw 'The configured CI Editor version or revision is missing' }
+          $requiredBuild = "$($candidate.editorVersion)_$($candidate.editorRevision)"
+          if ($version -ne $requiredBuild) { throw "Unity Editor version is $version; $requiredBuild is required" }
           $unityProcesses = @(Get-CimInstance Win32_Process -Filter "Name = 'Unity.exe'")
           if ($unityProcesses | Where-Object { [string]::IsNullOrWhiteSpace($_.ExecutablePath) -or $_.ExecutablePath -match '[\\/]Editor[\\/]Unity\.exe$' }) { throw 'An existing Unity Editor is running or its path cannot be verified. Leave it open and run this check after normal save and quit' }
 
@@ -203,7 +205,8 @@ jobs:
         shell: pwsh
         run: |
           $matrixPath = Join-Path $env:GITHUB_WORKSPACE 'unity-cursor-toolkit/capability-matrix.json'
-          $requiredVersion = ((Get-Content -Raw -LiteralPath $matrixPath | ConvertFrom-Json).ci.include | Where-Object { $_.id -eq $env:GITHUB_JOB }).editorVersion
+          $candidate = (Get-Content -Raw -LiteralPath $matrixPath | ConvertFrom-Json).ci.include | Where-Object { $_.id -eq $env:GITHUB_JOB }
+          if ([string]::IsNullOrWhiteSpace($candidate.editorVersion) -or [string]::IsNullOrWhiteSpace($candidate.editorRevision)) { throw 'The configured CI Editor version or revision is missing' }
           $projectPath = Join-Path $env:RUNNER_TEMP 'unity-2019-vendor-exclusion'
           $assetsPath = Join-Path $projectPath 'Assets\Editor'
           $packagesPath = Join-Path $projectPath 'Packages'
@@ -211,7 +214,7 @@ jobs:
           New-Item -ItemType Directory -Force $assetsPath, $embeddedPackagePath, (Join-Path $projectPath 'ProjectSettings') | Out-Null
           Copy-Item -Recurse -Force (Join-Path $env:GITHUB_WORKSPACE 'Packages\com.rankupgames.unity-cursor-toolkit\*') $embeddedPackagePath
           '{"dependencies":{"com.rankupgames.unity-cursor-toolkit":"file:com.rankupgames.unity-cursor-toolkit"}}' | Set-Content -Encoding utf8 (Join-Path $packagesPath 'manifest.json')
-          "m_EditorVersion: $requiredVersion`nm_EditorVersionWithRevision: $requiredVersion (ffc62b691db5)" | Set-Content -Encoding utf8 (Join-Path $projectPath 'ProjectSettings\ProjectVersion.txt')
+          "m_EditorVersion: $($candidate.editorVersion)`nm_EditorVersionWithRevision: $($candidate.editorVersion) ($($candidate.editorRevision))" | Set-Content -Encoding utf8 (Join-Path $projectPath 'ProjectSettings\ProjectVersion.txt')
           @'
           using System;
           using UnityEditor;

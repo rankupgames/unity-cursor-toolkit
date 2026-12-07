@@ -11,11 +11,11 @@ first-party backend composition. Remote streaming is experimental.
 
 ## Current Support and Unity 7
 
-- Unity 6000.3.9f1 on Windows passed isolated canonical-package activation,
+- Unity 6000.3.9f1 and 2022.3.62f3 on Windows passed isolated package activation,
   TCP handshake, console, and standalone MCP checks. The fixture uses a free
-  port and isolated preferences; default-install listener activation is unproved.
-- Unity 2019.4 parity is user-blocked. Legacy LTS versions without an exact
-  configured candidate, other versions, and other platforms remain untested.
+  port and isolated preferences.
+- The 2019.4 candidate is 2019.4.41f1, patched for CVE-2025-59489. The 2019.4
+  band remains untested.
 - Exact 7000.0.0a7/CoreCLR checks are readiness preparation, not general shipped
   Unity 7 support.
 - Bundled Unity-Unterm declares Unity 6000.3+ on macOS or Windows; that minimum
@@ -36,7 +36,7 @@ bounded static metadata. It does not rewrite scripts or certify a migration.
 | Runtime | Debugger position |
 | --- | --- |
 | Mono | Existing Editor/Development Player soft-debugger adapter |
-| CoreCLR, exact 7000.0.0a7 | Feasibility failed; shipping blocked, with no verified breakpoint, step, or locals flow |
+| CoreCLR | [Preview Editor and Development Player attach](https://github.com/rankupgames/unity-cursor-toolkit/blob/main/docs/CORECLR_DEBUGGER.md) verified with DNCDbg v1.3.0 on Unity 7000.0.0a16, Windows x64 |
 
 Read the [repository documentation](https://github.com/rankupgames/unity-cursor-toolkit#readme)
 for the capability matrix, compatibility proof limits, backend experiments,

@@ -33,6 +33,7 @@ export interface IConnectionManager {
 	readonly onRuntimeCapabilitiesChanged: vscode.Event<void>;
 	getRuntimeCapabilities(): RuntimeCapabilities;
 	getVerifiedProjectPath(): string | undefined;
+	getVerifiedEditorPid(): number | undefined;
 	connect(): Promise<number | null>;
 	disconnect(): void;
 	send(command: string, payload?: Record<string, unknown>): void;

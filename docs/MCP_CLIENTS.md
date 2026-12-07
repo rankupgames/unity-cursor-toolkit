@@ -65,6 +65,20 @@ preserves comments, compounds, and configured ports. Fix a malformed file before
 running the attach command again.
 [Unity Code Optimization API](https://docs.unity.com/en-us/engine/6000.3/script-reference/unityeditor/compilation/compilationpipeline/codeoptimization)
 
+The generated entries follow the project runtime. A live Editor handshake
+decides first. Without one, the version in `ProjectSettings/ProjectVersion.txt`
+decides: 2020-2022 and 6000.0-6000.7 select Mono, 7000.x selects CoreCLR. Any
+other version, or a missing, unreadable, or malformed file, writes both sets.
+Entries with an existing name are never changed.
+
+| Runtime | Generated entries |
+| --- | --- |
+| Mono | `Attach to Unity Editor` and `Attach to Unity Player`, type `unityCursorToolkit.debug`, `debugPort` 56000 |
+| CoreCLR | `Attach to Unity Editor (CoreCLR)`, which takes the project from the verified connection, and `Attach to Unity Player (CoreCLR)` with `target: "player"`. Both use `unity-coreclr`. |
+| Undetermined | Both Editor and Player entries for each runtime |
+
+For the validated versions and player build settings, see [CoreCLR Debugger](CORECLR_DEBUGGER.md).
+
 Use `toolkit.editor_lifecycle` with `action: "getCodeOptimization"` to read
 `mode` and `editorVersion`. Use `action: "setCodeOptimization"` with `mode`
 set to `"Debug"` or `"Release"`. Preview a write with `dryRun: true`.

@@ -196,7 +196,7 @@ namespace UnityCursorToolkit.Spotlight
 				bool isSelected = result == SelectedResult;
 				bool hovered = row.Contains(Event.current.mousePosition);
 				if (Event.current.type == EventType.Repaint && (isSelected || hovered))
-					EditorGUI.DrawRect(row, isSelected ? Selected : new Color32(52, 52, 52, 255));
+					EditorGUI.DrawRect(row, isSelected ? Selected : (Color)new Color32(52, 52, 52, 255));
 				Texture icon = result.Target is EditorWindow window ? window.titleContent.image
 					: result.Target != null ? AssetPreview.GetMiniThumbnail(result.Target) : EditorGUIUtility.IconContent("SettingsIcon").image;
 				if (icon != null) GUI.DrawTexture(new Rect(12, row.y + 14, 20, 20), icon, ScaleMode.ScaleToFit);

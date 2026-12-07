@@ -8,10 +8,15 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { randomUUID } from 'crypto';
 import { createScanner, findNodeAtLocation, Node, ParseError, parseTree, SyntaxKind } from 'jsonc-parser';
+import { readUnityProjectVersion } from '../core/unityEditorLauncher';
+import type { RuntimeCapabilities } from '../core/runtimeCapabilities';
 
 const DEBUG_TYPE = 'unityCursorToolkit.debug';
+const CORECLR_DEBUG_TYPE = 'unity-coreclr';
 const LAUNCH_VERSION = '0.2.0';
 export const UNITY_EDITOR_ATTACH_NAME = 'Attach to Unity Editor';
+export const UNITY_CORECLR_EDITOR_ATTACH_NAME = 'Attach to Unity Editor (CoreCLR)';
+const UNITY_CORECLR_PLAYER_ATTACH_NAME = 'Attach to Unity Player (CoreCLR)';
 
 const UNITY_EDITOR_CONFIG = {
 	name: UNITY_EDITOR_ATTACH_NAME,
@@ -28,15 +33,50 @@ const UNITY_PLAYER_CONFIG = {
 	// Player typically uses the same port when built with Development build + Script Debugging
 };
 
+const UNITY_CORECLR_EDITOR_CONFIG = {
+	name: UNITY_CORECLR_EDITOR_ATTACH_NAME,
+	type: CORECLR_DEBUG_TYPE,
+	request: 'attach'
+};
+
+const UNITY_CORECLR_PLAYER_CONFIG = {
+	name: UNITY_CORECLR_PLAYER_ATTACH_NAME,
+	type: CORECLR_DEBUG_TYPE,
+	request: 'attach',
+	target: 'player'
+};
+
+type ScriptingRuntime = 'mono' | 'coreclr' | 'undetermined';
+
+/** A valid live handshake wins; otherwise classify the declared Editor against the capability matrix bands with recorded isCoreCLR evidence. */
+function resolveRuntime(projectPath: string, live: RuntimeCapabilities | undefined): ScriptingRuntime {
+	if (live?.isCoreCLR === true && live.hasDomainReload === false) return 'coreclr';
+	if (live?.isCoreCLR === false && live.hasDomainReload === true) return 'mono';
+	const match = /^(\d+)\.(\d+)\./.exec(readUnityProjectVersion(projectPath) ?? '');
+	if (!match) return 'undetermined';
+	const major = Number(match[1]);
+	const minor = Number(match[2]);
+	if (major === 7000) return 'coreclr';
+	if ((major >= 2020 && major <= 2022) || (major === 6000 && minor <= 7)) return 'mono';
+	return 'undetermined';
+}
+
+function launchConfigurations(runtime: ScriptingRuntime) {
+	if (runtime === 'mono') return [UNITY_EDITOR_CONFIG, UNITY_PLAYER_CONFIG];
+	if (runtime === 'coreclr') return [UNITY_CORECLR_EDITOR_CONFIG, UNITY_CORECLR_PLAYER_CONFIG];
+	return [UNITY_EDITOR_CONFIG, UNITY_PLAYER_CONFIG, UNITY_CORECLR_EDITOR_CONFIG, UNITY_CORECLR_PLAYER_CONFIG];
+}
+
 /**
  * Generates or merges launch.json in the project's .vscode folder.
  * Creates file with Unity configs if missing; merges Unity configs without overwriting existing ones.
+ * Pass the live runtime capability when connected; without it the declared Editor version selects Mono, CoreCLR or both.
  */
-export async function generateLaunchJson(projectPath: string, isCurrent: () => boolean = () => true): Promise<void> {
+export async function generateLaunchJson(projectPath: string, isCurrent: () => boolean = () => true, liveRuntime?: RuntimeCapabilities): Promise<void> {
 	if (!isCurrent()) return;
 	const vscodeDir = path.join(projectPath, '.vscode');
 	const launchPath = path.join(vscodeDir, 'launch.json');
-	const unityConfigs = [UNITY_EDITOR_CONFIG, UNITY_PLAYER_CONFIG];
+	const unityConfigs = launchConfigurations(resolveRuntime(projectPath, liveRuntime));
 	let original: Buffer;
 	try {
 		original = fs.readFileSync(launchPath);

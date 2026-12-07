@@ -8,6 +8,7 @@ const { spawnSync } = require('child_process');
 
 const suites = [
 	'run-tests.js',
+	'launch-json-generator-tests.js',
 	'editor-recovery-tests.js',
 	'session-monitor-tests.js',
 	'simplified-context-tests.js',
@@ -19,7 +20,10 @@ const suites = [
 	'mcp-test-runner-tests.js',
 	'unity-test-command-tests.js',
 	'pipeline-audit-tests.js',
-	'pipeline-mcp-tests.js'
+	'pipeline-mcp-tests.js',
+	'coreclr-debugger-acquisition-tests.js',
+	'coreclr-debug-adapter-tests.js',
+	'coreclr-player-target-tests.js'
 ];
 const SUITE_TIMEOUT_MS = 120_000;
 

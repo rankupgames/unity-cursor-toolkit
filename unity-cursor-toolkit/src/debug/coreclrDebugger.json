@@ -1,0 +1,75 @@
+{
+  "name": "dncdbg",
+  "version": "1.3.0",
+  "license": "MIT",
+  "sourceCommit": "7b4e1600b1f20aaff71c0f204a2ccafec8766f7b",
+  "installDocs": "https://github.com/rankupgames/unity-cursor-toolkit/blob/main/docs/CORECLR_DEBUGGER.md",
+  "platforms": {
+    "win32-x64": {
+      "url": "https://github.com/viewizard/dncdbg/releases/download/v1.3.0/dncdbg-1.3.0-windows-x64.zip",
+      "format": "zip",
+      "size": 966766,
+      "sha256": "6da4486a2a7922e0a696d370e1bb0cb639281c87119f457d542d9d145efc4ae3",
+      "executable": "dncdbg/dncdbg.exe",
+      "files": {
+        "dncdbg/dncdbg.exe": "e71d96b3a52911afe59f6d0bf5c1d9f55940e09969913d2eb3bf3c28ddce1e3a",
+        "dncdbg/dbgshim.dll": "6dc6b7e2cc48be6cc0b88c3c58373d62f331f985f59ddc3b32494e5a53013bdb"
+      }
+    },
+    "win32-arm64": {
+      "url": "https://github.com/viewizard/dncdbg/releases/download/v1.3.0/dncdbg-1.3.0-windows-arm64.zip",
+      "format": "zip",
+      "size": 944624,
+      "sha256": "f4cbf0fe70623d7a5e4417f5ccc142428c9efe6c1ad834992ff295a591453279",
+      "executable": "dncdbg/dncdbg.exe",
+      "files": {
+        "dncdbg/dncdbg.exe": "8ae46c1e26a588d6b4b38784488d2a6b4580a4d70e62d08c19a37de65a19d1d1",
+        "dncdbg/dbgshim.dll": "afe8b2a560b24e7fd1f6c59c7df3fdc34b47746d9d54065a9222a0427d5eef73"
+      }
+    },
+    "darwin-x64": {
+      "url": "https://github.com/viewizard/dncdbg/releases/download/v1.3.0/dncdbg-1.3.0-macos-x64.zip",
+      "format": "zip",
+      "size": 1119946,
+      "sha256": "b9f2436f22e9f4f6b4f855fd0c2a2fac5fc8658a82f3851c64a04237d0d61958",
+      "executable": "dncdbg/dncdbg",
+      "files": {
+        "dncdbg/dncdbg": "cc516dd2cb508c9eba191cedf833638d75a4cfbf9888d57f689ed0f34251def0",
+        "dncdbg/libdbgshim.dylib": "362de2d95c8da2ab39a652866a1102f1814d9e31613ddb9a0331b66d88b072c0"
+      }
+    },
+    "darwin-arm64": {
+      "url": "https://github.com/viewizard/dncdbg/releases/download/v1.3.0/dncdbg-1.3.0-macos-arm64.zip",
+      "format": "zip",
+      "size": 1017132,
+      "sha256": "c75896e967e9199387470bd5495f2abf8654551c474d02be7930dd9f05dfee3e",
+      "executable": "dncdbg/dncdbg",
+      "files": {
+        "dncdbg/dncdbg": "c9699424d8e27bca4d69a3ae4b99a695464158782dedb1a378943ff2925a124f",
+        "dncdbg/libdbgshim.dylib": "06856b8a31fd98daab78926298269df4fd33832e468866652f9304c21c1c7103"
+      }
+    },
+    "linux-x64": {
+      "url": "https://github.com/viewizard/dncdbg/releases/download/v1.3.0/dncdbg-1.3.0-linux-x64.tar.gz",
+      "format": "tar.gz",
+      "size": 1012927,
+      "sha256": "ef12cb9078b03a5a1586a974a6da001fca65e77e2ee4129c87f7cdd2df5d980f",
+      "executable": "dncdbg/dncdbg",
+      "files": {
+        "dncdbg/dncdbg": "cd031f5b63332c3475fa10417f99f6ada0088c20ea94d40e30197c085721a9be",
+        "dncdbg/libdbgshim.so": "d0f4c1186a441415c24850ea5877daccf43ccb77e2454859b651cf21fef1c118"
+      }
+    },
+    "linux-arm64": {
+      "url": "https://github.com/viewizard/dncdbg/releases/download/v1.3.0/dncdbg-1.3.0-linux-arm64.tar.gz",
+      "format": "tar.gz",
+      "size": 964370,
+      "sha256": "998816d8ef01b655c8a71b7b2fbf24b724544f33b7990269b13a21f2347fc669",
+      "executable": "dncdbg/dncdbg",
+      "files": {
+        "dncdbg/dncdbg": "80e21e1ac555da76e278e5af85f021b90884512750c068bc1a5b8ca9ca001c17",
+        "dncdbg/libdbgshim.so": "09dfab1fd9051536f92a9c4609f578ff505c34d5592cd1a5f399225c0d5550df"
+      }
+    }
+  }
+}

@@ -33,7 +33,8 @@ function generateMatrix(capabilities, input) {
 		}))
 	}));
 	const include = input.ci.include.map(entry => {
-		if (!input.bands.includes(entry.band) || typeof entry.editorVersion !== 'string' || !/^\d+\.\d+\.\d+[abfp]\d+$/.test(entry.editorVersion) || typeof entry.id !== 'string' || !entry.id || typeof entry.platform !== 'string' || !entry.platform) throw new Error('CI candidate is invalid');
+		if (!input.bands.includes(entry.band) || typeof entry.editorVersion !== 'string' || !/^\d+\.\d+\.\d+[abfp]\d+$/.test(entry.editorVersion) || typeof entry.id !== 'string' || !entry.id || typeof entry.platform !== 'string' || !entry.platform ||
+			('editorRevision' in entry && (typeof entry.editorRevision !== 'string' || !/^[0-9a-f]{12}$/.test(entry.editorRevision)))) throw new Error('CI candidate is invalid');
 		return entry;
 	}).sort((a, b) => a.id.localeCompare(b.id));
 	if (new Set(include.map(entry => entry.id)).size !== include.length) throw new Error('Duplicate compatibility candidate');
@@ -46,6 +47,9 @@ function validateCompatibilityReport(report, matrix) {
 	if (!candidate || report.band !== candidate.band || report.editorVersion !== candidate.editorVersion || report.requestedEditorVersion !== candidate.editorVersion || report.observedEditorVersion !== candidate.editorVersion || report.platform !== candidate.platform ||
 		!['x64', 'arm64'].includes(report.architecture) || !Number.isInteger(report.pid) || report.pid <= 0 ||
 		typeof report.observedAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(report.observedAt) || !Number.isFinite(Date.parse(report.observedAt))) throw new Error('Compatibility candidate identity is invalid');
+	if (candidate.editorRevision && report.observedEditorBuild !== `${candidate.editorVersion}_${candidate.editorRevision}`) {
+		throw new Error('Compatibility candidate revision is invalid');
+	}
 	if (report.passed !== true || report.outcome !== 'passed' || report.identityConfirmed !== true || report.normalExitConfirmed !== true || report.launched !== true || report.listenerOwnerConfirmed !== true || report.ownedPreferencesAbsent !== true || report.ownedPreferenceQueryConfirmed !== true || Object.prototype.hasOwnProperty.call(report, 'cleanupError') ||
 		['forcedMcpStop', 'forcedEditorStop'].some(key => key in report && report[key] !== false) || Object.prototype.hasOwnProperty.call(report, 'error') || !Array.isArray(report.remainingOwnedPids) || report.remainingOwnedPids.length ||
 		!report.editorExit || report.editorExit.code !== 0 || report.editorExit.signal !== null || report.editorExit.spawnError !== false ||
@@ -71,8 +75,9 @@ function importCompatibilityResults(input, reports) {
 	const matrix = generateMatrix(['isCoreCLR', 'hasDomainReload'], input);
 	for (const report of reports) {
 		const candidate = validateCompatibilityReport(report, matrix);
+		const exactVersion = candidate.editorRevision ? `${candidate.editorVersion} (${candidate.editorRevision})` : candidate.editorVersion;
 		for (const capability of ['isCoreCLR', 'hasDomainReload']) {
-			const evidence = report.observedAt + ': Unity ' + candidate.editorVersion + ', ' + candidate.platform + ' ' + report.architecture +
+			const evidence = report.observedAt + ': Unity ' + exactVersion + ', ' + candidate.platform + ' ' + report.architecture +
 				'. Isolated local activation, handshake, console and stdio MCP checks passed; ' + capability + '=' + report.runtime[capability] +
 				'. Two fixture-only preference keys and an OS-selected port; default-install activation and other versions/platforms remain untested.';
 			const existing = next.observations.find(record => record.capability === capability && record.band === candidate.band);

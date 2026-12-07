@@ -1,7 +1,7 @@
 {
   "name": "unity-cursor-toolkit",
   "displayName": "Unity Cursor Toolkit",
-  "description": "Unity 2019.4+ target, remote and virtual desktop workflows, enforced MCP safety, first-party Unity CLI composition, migration and Mono debugging.",
+  "description": "Unity 2019.4+ target, remote and virtual desktop workflows, enforced MCP safety, first-party Unity CLI composition, migration, and debugging.",
   "version": "0.7.1052826",
   "packageManager": "npm@11.16.0",
   "publisher": "rankupgames",
@@ -43,6 +43,7 @@
     "onCommand:unity-cursor-toolkit.remoteShell.status",
     "onCommand:unity-cursor-toolkit.migration.scan",
     "onCommand:unity-cursor-toolkit.debug.setCodeOptimization",
+    "onDebugResolve:unity-coreclr",
     "onCommand:unity-cursor-toolkit.doctor",
     "onCommand:unity-cursor-toolkit.tests.list",
     "onCommand:unity-cursor-toolkit.tests.run",
@@ -98,6 +99,17 @@
             "type": "string",
             "default": "",
             "description": "Optional path to the installed Unity Editor executable. Leave empty to resolve from the linked project's ProjectVersion.txt or UNITY_CURSOR_TOOLKIT_UNITY_PATH."
+          },
+          "unityCursorToolkit.debug.coreclr.debuggerPath": {
+            "type": "string",
+            "default": "",
+            "scope": "machine",
+            "description": "Optional absolute path to a DNCDbg executable for CoreCLR debugging. When set, the toolkit uses it and does not download a debugger."
+          },
+          "unityCursorToolkit.debug.coreclr.autoDownload": {
+            "type": "boolean",
+            "default": true,
+            "description": "Download the pinned DNCDbg build for this platform on first CoreCLR debug use."
           },
           "unityCursorToolkit.workspaceScanPaths": {
             "type": "array",
@@ -305,6 +317,7 @@
         "icon": "$(pulse)"
       }
     ],
+    "breakpoints": [{ "language": "csharp" }],
     "debuggers": [
       {
         "type": "unityCursorToolkit.debug",
@@ -339,6 +352,56 @@
               "request": "attach",
               "name": "Attach to Unity Player",
               "debugPort": 56000
+            }
+          }
+        ]
+      },
+      {
+        "type": "unity-coreclr",
+        "label": "Unity (CoreCLR Preview)",
+        "configurationAttributes": {
+          "attach": {
+            "properties": {
+              "processId": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Defaults to the connected Editor PID or the sole running process of the selected Development Player build."
+              },
+              "projectPath": {
+                "type": "string",
+                "description": "Unity project bound to the toolkit connection for Editor attach."
+              },
+              "target": {
+                "type": "string",
+                "enum": ["editor", "player"],
+                "default": "editor",
+                "description": "Attach to the connected Editor or a local Development Player."
+              },
+              "playerPath": {
+                "type": "string",
+                "description": "Absolute path to the local Development Player executable or build directory. Omit to choose the executable when attaching."
+              }
+            }
+          }
+        },
+        "configurationSnippets": [
+          {
+            "label": "Attach to Unity Editor (CoreCLR)",
+            "description": "Attach to the linked CoreCLR Unity Editor",
+            "body": {
+              "type": "unity-coreclr",
+              "request": "attach",
+              "name": "Attach to Unity Editor (CoreCLR)"
+            }
+          },
+          {
+            "label": "Attach to Unity Player (CoreCLR)",
+            "description": "Attach to a local Windows x64 CoreCLR Development Player",
+            "body": {
+              "type": "unity-coreclr",
+              "request": "attach",
+              "name": "Attach to Unity Player (CoreCLR)",
+              "target": "player"
             }
           }
         ]

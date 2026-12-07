@@ -33,6 +33,7 @@ export class ConnectionManager implements IConnectionManager, vscode.Disposable 
 	private runtimeCapabilities: RuntimeCapabilities | undefined;
 	private runtimeCapabilityError: RuntimeCapabilityError | undefined;
 	private verifiedProjectPath: string | undefined;
+	private verifiedEditorPid: number | undefined;
 
 	public getRuntimeCapabilities(): RuntimeCapabilities {
 		if (this.runtimeCapabilityError) throw this.runtimeCapabilityError;
@@ -44,11 +45,20 @@ export class ConnectionManager implements IConnectionManager, vscode.Disposable 
 		return this.verifiedProjectPath;
 	}
 
+	/** Editor process id reported by the project_info handshake of a project-verified connection. */
+	public getVerifiedEditorPid(): number | undefined {
+		return this.verifiedEditorPid;
+	}
+
 	public acceptProjectInfo(projectInfo: unknown, verifiedProjectPath?: string): void {
 		if (this.runtimeCapabilities || this.runtimeCapabilityError) return;
 		try {
 			this.runtimeCapabilities = parseRuntimeCapabilities(projectInfo);
 			this.verifiedProjectPath = verifiedProjectPath;
+			const editorPid = (projectInfo as { editorPid?: unknown }).editorPid;
+			this.verifiedEditorPid = verifiedProjectPath != null && Number.isSafeInteger(editorPid) && (editorPid as number) > 0
+				? editorPid as number
+				: undefined;
 			console.info('[Connection] Runtime capabilities:', this.runtimeCapabilities);
 		} catch (error) {
 			if (!(error instanceof RuntimeCapabilityError)) throw error;
@@ -235,6 +245,7 @@ export class ConnectionManager implements IConnectionManager, vscode.Disposable 
 			this.runtimeCapabilities = undefined;
 			this.runtimeCapabilityError = undefined;
 			this.verifiedProjectPath = undefined;
+			this.verifiedEditorPid = undefined;
 			this.runtimeCapabilitiesChanged.fire();
 		}
 		if (this.state === next) {
