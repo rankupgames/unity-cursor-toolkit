@@ -5,6 +5,7 @@
  * Company: Rank Up Games LLC
  */
 
+import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import type { ICommandSender, IModule, ModuleContext, IStatusBarContributor, QuickAccessAction } from '../core/interfaces';
@@ -141,7 +142,7 @@ export class DebugModule implements IModule {
 		this.disposables.push(
 			vscode.debug.registerDebugAdapterDescriptorFactory(CORECLR_DEBUG_TYPE, coreClrFactory),
 			vscode.debug.registerDebugConfigurationProvider(CORECLR_DEBUG_TYPE, {
-				async resolveDebugConfigurationWithSubstitutedVariables(_folder, config) {
+				async resolveDebugConfigurationWithSubstitutedVariables(folder, config) {
 					try {
 						if (config.target === 'player') {
 							assertCoreClrPlayerHost();
@@ -154,7 +155,11 @@ export class DebugModule implements IModule {
 							return player ? await resolveCoreClrPlayerDebugConfiguration({ ...config, playerPath: player.fsPath }) : undefined;
 						}
 						const projectPath = requireLinkedEditor();
-						const resolved = resolveCoreClrDebugConfiguration(config, ctx.connectionManager);
+						// A profile from a Unity project folder targets that project, not whichever one is linked.
+						const folderProject = config.projectPath == null && folder
+							&& fs.existsSync(path.join(folder.uri.fsPath, 'ProjectSettings', 'ProjectVersion.txt'))
+							? folder.uri.fsPath : undefined;
+						const resolved = resolveCoreClrDebugConfiguration(folderProject ? { ...config, projectPath: folderProject } : config, ctx.connectionManager);
 						return await checkEditorOptimization(projectPath) ? resolved : undefined;
 					} catch (error) {
 						void vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error));
@@ -187,11 +192,13 @@ export class DebugModule implements IModule {
 			if (preparation !== 'ready') return;
 			const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(projectPath));
 			// VS Code finds a named configuration only in a workspace folder's launch.json.
-			// A linked project nested inside a folder needs the configuration object.
+			// A nested linked project without a saved folder profile needs the configuration object.
+			const folderProfiles = vscode.workspace.getConfiguration('launch', folder?.uri).get<readonly { name?: unknown }[]>('configurations', []);
 			const coreClrByObject = attachName === UNITY_CORECLR_EDITOR_ATTACH_NAME
-				&& (folder == null || !sameProjectPath(folder.uri.fsPath, projectPath));
+				&& (folder == null || !sameProjectPath(folder.uri.fsPath, projectPath))
+				&& !folderProfiles.some(profile => profile?.name === attachName);
 			await vscode.debug.startDebugging(folder, coreClrByObject
-				? { name: attachName, type: CORECLR_DEBUG_TYPE, request: 'attach' }
+				? { name: attachName, type: CORECLR_DEBUG_TYPE, request: 'attach', projectPath }
 				: attachName);
 		});
 

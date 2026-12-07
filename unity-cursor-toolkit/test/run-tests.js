@@ -651,8 +651,30 @@ async function testRuntimeConsumers() {
 			await attach();
 			assert.strictEqual(started.length, 4);
 			assert.strictEqual(started[3][0], parentFolder);
-			assert.deepStrictEqual(started[3][1], { name: coreClrName, type: 'unity-coreclr', request: 'attach' });
+			assert.deepStrictEqual(started[3][1], { name: coreClrName, type: 'unity-coreclr', request: 'attach', projectPath: tmpDir });
+			const originalGetConfiguration = vscode.workspace.getConfiguration;
+			vscode.workspace.getConfiguration = section => section === 'launch'
+				? { get: () => [{ name: coreClrName, preLaunchTask: 'Prepare Game' }] }
+				: originalGetConfiguration(section);
+			try {
+				await attach();
+			} finally {
+				vscode.workspace.getConfiguration = originalGetConfiguration;
+			}
+			assert.strictEqual(started[4][1], coreClrName);
 			const coreClrProvider = providers.get('unity-coreclr');
+			const otherProject = path.join(path.dirname(tmpDir), `${path.basename(tmpDir)}-other`);
+			fs.mkdirSync(path.join(otherProject, 'ProjectSettings'), { recursive: true });
+			fs.writeFileSync(path.join(otherProject, 'ProjectSettings', 'ProjectVersion.txt'), 'm_EditorVersion: 7000.0.0a16\n');
+			try {
+				const unscoped = { name: coreClrName, type: 'unity-coreclr', request: 'attach' };
+				assert.strictEqual(await coreClrProvider.resolveDebugConfigurationWithSubstitutedVariables({ uri: vscode.Uri.file(otherProject) }, { ...unscoped }), undefined);
+				assert.match(errors.at(-1), /not the connected Unity project/);
+				assert.deepStrictEqual(await coreClrProvider.resolveDebugConfigurationWithSubstitutedVariables(parentFolder, { ...unscoped }),
+					{ ...unscoped, processId: 9020, projectPath: tmpDir });
+			} finally {
+				fs.rmSync(otherProject, { recursive: true, force: true });
+			}
 			const manifest = require('../package.json');
 			const contribution = manifest.contributes.debuggers.find(debuggerType => debuggerType.type === 'unity-coreclr');
 			assert.ok(manifest.activationEvents.includes('onDebugResolve:unity-coreclr'));
