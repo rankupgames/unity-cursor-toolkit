@@ -261,7 +261,7 @@ async function main() {
 	const editorBuild = arg('--coreclr-audit');
 	const auditBuild = auditCoreClr && /^(7000\.\d+\.\d+[ab]\d+)_([0-9a-f]{12})$/.exec(editorBuild);
 	const candidate = auditCoreClr
-		? auditBuild && { id: 'coreclr-package-smoke', band: 'Unity 7', editorVersion: auditBuild[1], platform: 'Windows' }
+		? auditBuild && { id: 'coreclr-package-smoke', band: 'Unity 7', editorVersion: auditBuild[1], editorRevision: auditBuild[2], platform: 'Windows' }
 		: matrix.ci.include.find(c => c.id === arg('--candidate'));
 	const platform = process.platform === 'win32' ? 'Windows' : process.platform === 'darwin' ? 'macOS' : 'Linux';
 	const audit = auditCoreClr ? {
@@ -270,7 +270,7 @@ async function main() {
 	} : undefined;
 	const resultsDir = path.join(root, 'experiments', auditCoreClr ? 'coreclr-package-audit/results' : 'unity-compatibility/results');
 	const preflight = { observedAt: new Date().toISOString(), candidateId: arg('--candidate') || '', band: candidate?.band || '', editorVersion: candidate?.editorVersion || '',
-		requestedEditorVersion: candidate?.editorVersion || '', observedEditorVersion: '', platform, architecture: process.arch, passed: false, outcome: 'untested',
+		requestedEditorVersion: candidate?.editorVersion || '', observedEditorVersion: '', observedEditorBuild: '', platform, architecture: process.arch, passed: false, outcome: 'untested',
 		checks: ['activation', 'handshake', 'console', 'mcp'].map(name => ({ name, status: 'untested' })), launched: false, coreClrAudit: audit };
 	let unity, newtonsoft, builtin;
 	try {
@@ -280,9 +280,12 @@ async function main() {
 		if (process.platform !== 'win32') throw new Error('owned_process_enumeration_unavailable');
 		unity = arg('--unity') || process.env.UNITY_CURSOR_TOOLKIT_UNITY_PATH;
 		if (!unity || !fs.existsSync(unity)) throw new Error('installed_editor_required');
-		const observedBuild = metadataVersion(unity);
-		preflight.observedEditorVersion = observedBuild.split('_')[0];
-		if (preflight.observedEditorVersion !== candidate.editorVersion || (auditCoreClr && observedBuild !== editorBuild)) throw new Error('editor_version_mismatch');
+		preflight.observedEditorBuild = metadataVersion(unity);
+		preflight.observedEditorVersion = preflight.observedEditorBuild.split('_')[0];
+		if (preflight.observedEditorVersion !== candidate.editorVersion) throw new Error('editor_version_mismatch');
+		if (candidate.editorRevision && preflight.observedEditorBuild !== `${candidate.editorVersion}_${candidate.editorRevision}`) {
+			throw new Error('editor_revision_mismatch');
+		}
 		const cache = arg('--package-cache') || path.join(root, 'CursorUnityTool/Library/PackageCache');
 		newtonsoft = fs.existsSync(cache) && fs.readdirSync(cache).map(name => path.join(cache, name)).find(location => {
 			try { const p = JSON.parse(fs.readFileSync(path.join(location, 'package.json'), 'utf8')); return p.name === 'com.unity.nuget.newtonsoft-json' && p.version === '3.2.2'; } catch { return false; }
@@ -300,7 +303,8 @@ async function main() {
 	const proof = path.join(fixture, 'proof');
 	const editorLog = path.join(proof, 'Editor.log');
 	const report = { observedAt: new Date().toISOString(), candidateId: candidate.id, band: candidate.band, editorVersion: candidate.editorVersion, platform, architecture: process.arch,
-		requestedEditorVersion: candidate.editorVersion, observedEditorVersion: preflight.observedEditorVersion, launched: false, passed: false, outcome: 'failed', normalExitConfirmed: false, remainingOwnedPids: [], checks: ['activation', 'handshake', 'console', 'mcp'].map(name => ({ name, status: 'untested' })),
+		requestedEditorVersion: candidate.editorVersion, observedEditorVersion: preflight.observedEditorVersion, observedEditorBuild: preflight.observedEditorBuild,
+		launched: false, passed: false, outcome: 'failed', normalExitConfirmed: false, remainingOwnedPids: [], checks: ['activation', 'handshake', 'console', 'mcp'].map(name => ({ name, status: 'untested' })),
 		isolation: { disposableProject: true, defaultInstallActivationProven: false, port: 'OS-selected fixture port', preferenceKeys: 'two unique fixture-only keys before first import' },
 		dependencies: { newtonsoft: '3.2.2 existing project cache, explicit fixture override of declared 3.2.1; no registry install', modules: 'selected Editor built-in modules' },
 		coreClrAudit: audit };
@@ -327,7 +331,8 @@ async function main() {
 			const p = JSON.parse(fs.readFileSync(path.join(builtin, name, 'package.json'), 'utf8')); return [p.name, p.version];
 		}));
 		fs.writeFileSync(path.join(fixture, 'Packages/manifest.json'), JSON.stringify({ dependencies }, null, 2));
-		fs.writeFileSync(path.join(fixture, 'ProjectSettings/ProjectVersion.txt'), 'm_EditorVersion: ' + candidate.editorVersion + '\n');
+		const revisionLine = candidate.editorRevision ? `m_EditorVersionWithRevision: ${candidate.editorVersion} (${candidate.editorRevision})\n` : '';
+		fs.writeFileSync(path.join(fixture, 'ProjectSettings/ProjectVersion.txt'), `m_EditorVersion: ${candidate.editorVersion}\n${revisionLine}`);
 		fs.copyFileSync(path.join(__dirname, 'UnityCompatibilitySmoke.cs'), path.join(fixture, 'Assets/Editor/UnityCompatibilitySmoke.cs'));
 		editor = start(unity, ['-batchmode', ...(auditCoreClr ? [] : ['-nographics']), '-projectPath', fixture, '-executeMethod', 'UnityCompatibilitySmoke.Run', '-logFile', editorLog],
 			{ env: { ...process.env, UCT_COMPATIBILITY_PROOF: proof, UCT_COMPATIBILITY_CORECLR: auditCoreClr ? '1' : '0' }, stdio: 'ignore' });

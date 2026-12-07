@@ -12,7 +12,13 @@ Select one configured candidate and supply its existing Editor executable:
 
 UNITY_CURSOR_TOOLKIT_UNITY_PATH can supply the executable. The --package-cache option supplies an existing project Library/PackageCache containing Newtonsoft 3.2.2; the default is the repository sample cache. The --output option sets the JSON destination. Nothing installs or upgrades an Editor, authenticates an account, or changes a user project. Existing Unity licensing must permit the selected batch-mode Editor. A missing entitlement, compilation failure, missing dependency or timeout cannot pass.
 
-The runner currently supports Windows process and listener ownership checks. macOS candidates remain configured but this runner refuses their execution until equivalent process ownership checks are implemented. Unity 2019.4.40f1 remains a configured, unrun candidate. Unity 2019.4 execution remains blocked by the user's instruction. Unconfigured or unrun versions/platforms remain untested; a configured candidate is not a successful run.
+The runner supports Windows process and listener ownership checks. The macOS candidate requires equivalent checks before the runner can use it.
+
+The 2019.4 candidate is 2019.4.41f1 (fb553f8fdd6c), which fixes CVE-2025-59489. [Unity security advisory](https://unity.com/security/sept-2025-01)
+
+On 2026-12-07, both 2019.4.40f1 and the patched 2019.4.41f1 rejected the DEV-3 license before package compilation. The 2019.4 band remains untested.
+
+Candidate `unity-7000-a16-windows-local` selects patched Unity 7000.0.0a16 (`0745a91df592`). When a matrix candidate declares `editorRevision`, the local runner checks the exact executable product version before launch and records it in the result. The matrix importer requires that same product version for a pinned candidate.
 
 ## Isolation and checks
 
@@ -42,8 +48,10 @@ A verified band cell is limited to its listed exact observations. It does not ce
 
 | Exact Editor | Four checks | Owned exit and cleanup | Result |
 | --- | --- | --- | --- |
+| 2022.3.62f3 (96770f904ca7) | All pass | Editor/MCP exit 0, same-PID quitting, strict process query empty, fixture registry keys absent | [Passing observation](../experiments/unity-compatibility/results/unity-2022-3-windows-local-2026-12-07T08-01-05-215Z.json) |
 | 6000.3.9f1 | All pass | Editor/MCP exit 0, same-PID quitting, strict process query empty, real registry keys absent | [Final passing observation](../experiments/unity-compatibility/results/unity-6000-windows-smoke-2026-10-08T10-52-26-373Z.json) |
 | 7000.0.0a7 | All pass | Editor/MCP exit 0, same-PID quitting, strict process query empty, real registry keys absent | [Final passing observation](../experiments/unity-compatibility/results/unity-7000-windows-local-2026-10-08T10-53-27-759Z.json) |
+| 7000.0.0a16 (0745a91df592) | All pass | Editor/MCP exit 0, same-PID quitting, strict process query empty, fixture registry keys absent | [Passing observation](../experiments/unity-compatibility/results/unity-7000-a16-windows-local-2026-12-07T09-52-45-588Z.json) |
 | 6000.6.9f1 (8c45277fb9c5) | All pass | Editor/MCP exit 0, same-PID quitting, strict process query empty, real registry keys absent | [Passing observation](../experiments/unity-compatibility/results/unity-6000-6-windows-local-2026-11-30T04-35-01-764Z.json) |
 
 The 2026-10-08 observations are the first two imports. Both use atomic IPC publication, the corrected literal registry path, strict process-query output and ESRCH-only PID absence. No forced cleanup occurred. Their owned TEMP fixtures were removed.
@@ -66,6 +74,6 @@ No default-port, other-platform or whole-band support claim follows from these r
 
 The vendor workflow uses a repository-scoped Windows Actions runner on the approved DEV-3 host, with labels `self-hosted`, `Windows`, `dev-3` and `unity-windows-runtime`. Register it only for this repository with GitHub's supported Windows service configuration. The service uses `NT AUTHORITY\NETWORK SERVICE`; a licence available to an interactive user does not prove availability to that account. Existing Windows PowerShell runs the Windows steps.
 
-Set the `unity-ci` environment variable `UNITY_6000_3_9F1_WINDOWS_EDITOR_PATH` to the installed Editor executable. The job verifies the exact product version from the generated matrix before launch. Provision licensing for the service account through the approved Unity process; these jobs do not activate, acquire or return a licence. Missing configuration or an existing Editor session fails preflight without closing that session.
+In the `unity-ci` environment, set `UNITY_6000_3_9F1_WINDOWS_EDITOR_PATH` to the installed 6000.3.9f1 executable and `UNITY_2019_4_41F1_WINDOWS_EDITOR_PATH` to the patched 2019.4.41f1 executable. Each job reads `editorVersion` and `editorRevision` from its generated matrix entry and requires the executable product version `<editorVersion>_<editorRevision>` before launch. The 2019.4 job writes the same values to the fixture `ProjectVersion.txt`. Provision licensing for the service account through the approved Unity process; these jobs do not activate, acquire or return a licence. Missing configuration or an existing Editor session fails preflight without closing that session.
 
-Both Windows jobs share one host concurrency group with `queue: max` and `cancel-in-progress: false`. This preserves queued jobs across PRs; per-PR workflow cancellation still replaces obsolete runs. GitHub accepts this queue syntax, but actionlint 1.7.12 reports it as an unknown key. The macOS runner placement and Unity 2019.4 execution remain blocked. No passing native-CI result is implied by runner registration, and the aggregate gate still requires all configured checks to pass.
+Both Windows jobs share one host concurrency group with `cancel-in-progress: false`. macOS runner placement remains pending. The 2019.4 job requires an activated Editor under the runner account. The aggregate gate requires all configured jobs to pass.

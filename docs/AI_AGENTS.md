@@ -11,11 +11,11 @@ preserve existing calls, and catalog/result `_meta` identifies the selected orig
 
 ## Unity Version and Backend Status
 
-The recorded Windows baseline is exact 6000.3.9f1: isolated package activation,
-TCP handshake, console, and standalone MCP checks passed. The fixture uses an
-available port and isolated preferences, so it does not prove default-install
-listener activation. Unity 2019.4.40f1 is a configured Windows candidate, but
-execution remains user-blocked. Unrun versions and platforms remain untested.
+Unity 6000.3.9f1 and 2022.3.62f3 on Windows passed isolated package activation,
+TCP handshake, console, and standalone MCP checks. The fixture uses an
+available port and isolated preferences. Unity 2019.4.41f1 includes the
+CVE-2025-59489 fix. It stopped at licensing before package compilation and
+remains untested.
 
 Exact 7000.0.0a7/CoreCLR observations are readiness preparation, not general
 shipped Unity 7 support. Read the [capability matrix](CAPABILITY_MATRIX.md),

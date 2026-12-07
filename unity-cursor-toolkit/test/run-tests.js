@@ -741,6 +741,12 @@ function testCapabilityMatrix() {
 		};
 		const matrix = generateMatrix(['isCoreCLR', 'hasDomainReload'], config);
 		assert.strictEqual(validateCompatibilityReport(valid, matrix).id, 'mono-windows');
+		const pinnedMatrix = generateMatrix(['isCoreCLR', 'hasDomainReload'], {
+			...config,
+			ci: { include: [{ ...config.ci.include[0], editorRevision: '7a9955a4f2fa' }] }
+		});
+		assert.strictEqual(validateCompatibilityReport({ ...valid, observedEditorBuild: '6000.3.9f1_7a9955a4f2fa' }, pinnedMatrix).id, 'mono-windows');
+		assert.throws(() => validateCompatibilityReport({ ...valid, observedEditorBuild: '6000.3.9f1_000000000000' }, pinnedMatrix), /revision/);
 		for (const mutate of [
 			r => { r.editorVersion = '6000.3.25f1'; }, r => { r.platform = 'macOS'; }, r => { r.band = 'Core'; },
 			r => { r.runtime.isCoreCLR = 'false'; }, r => { delete r.runtime.hasDomainReload; },

@@ -11,11 +11,11 @@ first-party backend composition. Remote streaming is experimental.
 
 ## Current Support and Unity 7
 
-- Unity 6000.3.9f1 on Windows passed isolated canonical-package activation,
+- Unity 6000.3.9f1 and 2022.3.62f3 on Windows passed isolated package activation,
   TCP handshake, console, and standalone MCP checks. The fixture uses a free
-  port and isolated preferences; default-install listener activation is unproved.
-- Unity 2019.4 parity is user-blocked. Legacy LTS versions without an exact
-  configured candidate, other versions, and other platforms remain untested.
+  port and isolated preferences.
+- The 2019.4 candidate is 2019.4.41f1, patched for CVE-2025-59489. The 2019.4
+  band remains untested.
 - Exact 7000.0.0a7/CoreCLR checks are readiness preparation, not general shipped
   Unity 7 support.
 - Bundled Unity-Unterm declares Unity 6000.3+ on macOS or Windows; that minimum

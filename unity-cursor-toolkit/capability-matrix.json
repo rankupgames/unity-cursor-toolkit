@@ -16,7 +16,8 @@
           "state": "untested"
         },
         "2020-2022 LTS": {
-          "state": "untested"
+          "state": "verified",
+          "evidence": "2026-12-07T08:01:05.215Z: Unity 2022.3.62f3, Windows x64. Isolated local activation, handshake, console and stdio MCP checks passed; hasDomainReload=true. Two fixture-only preference keys and an OS-selected port; default-install activation and other versions/platforms remain untested."
         },
         "6.0-6.5": {
           "state": "verified",
@@ -31,7 +32,7 @@
         },
         "Unity 7": {
           "state": "verified",
-          "evidence": "2026-10-08: Unity 7000.0.0a7 (581996e1a8f7), Windows x64. Production TCP project_info confirmed hasDomainReload=false against System.Private.CoreLib during two real recompiles. Evidence: experiments/coreclr-package-audit/results/unity7-package-lifecycle-2026-10-08T05-27-37-571Z/observation.json. Other versions and platforms remain untested; this does not certify all toolkit flows.\n2026-10-08T10:53:27.759Z: Unity 7000.0.0a7, Windows x64. Isolated local activation, handshake, console and stdio MCP checks passed; hasDomainReload=false. Two fixture-only preference keys and an OS-selected port; default-install activation and other versions/platforms remain untested."
+          "evidence": "2026-10-08: Unity 7000.0.0a7 (581996e1a8f7), Windows x64. Production TCP project_info confirmed hasDomainReload=false against System.Private.CoreLib during two real recompiles. Evidence: experiments/coreclr-package-audit/results/unity7-package-lifecycle-2026-10-08T05-27-37-571Z/observation.json. Other versions and platforms remain untested; this does not certify all toolkit flows.\n2026-10-08T10:53:27.759Z: Unity 7000.0.0a7, Windows x64. Isolated local activation, handshake, console and stdio MCP checks passed; hasDomainReload=false. Two fixture-only preference keys and an OS-selected port; default-install activation and other versions/platforms remain untested.\n2026-12-07T09:52:45.588Z: Unity 7000.0.0a16 (0745a91df592), Windows x64. Isolated local activation, handshake, console and stdio MCP checks passed; hasDomainReload=false. Two fixture-only preference keys and an OS-selected port; default-install activation and other versions/platforms remain untested."
         }
       }
     },
@@ -42,7 +43,8 @@
           "state": "untested"
         },
         "2020-2022 LTS": {
-          "state": "untested"
+          "state": "verified",
+          "evidence": "2026-12-07T08:01:05.215Z: Unity 2022.3.62f3, Windows x64. Isolated local activation, handshake, console and stdio MCP checks passed; isCoreCLR=false. Two fixture-only preference keys and an OS-selected port; default-install activation and other versions/platforms remain untested."
         },
         "6.0-6.5": {
           "state": "verified",
@@ -57,7 +59,7 @@
         },
         "Unity 7": {
           "state": "verified",
-          "evidence": "2026-10-08: Unity 7000.0.0a7 (581996e1a8f7), Windows x64. Production TCP project_info confirmed isCoreCLR=true against System.Private.CoreLib during two real recompiles. Evidence: experiments/coreclr-package-audit/results/unity7-package-lifecycle-2026-10-08T05-27-37-571Z/observation.json. Other versions and platforms remain untested; this does not certify all toolkit flows.\n2026-10-08T10:53:27.759Z: Unity 7000.0.0a7, Windows x64. Isolated local activation, handshake, console and stdio MCP checks passed; isCoreCLR=true. Two fixture-only preference keys and an OS-selected port; default-install activation and other versions/platforms remain untested."
+          "evidence": "2026-10-08: Unity 7000.0.0a7 (581996e1a8f7), Windows x64. Production TCP project_info confirmed isCoreCLR=true against System.Private.CoreLib during two real recompiles. Evidence: experiments/coreclr-package-audit/results/unity7-package-lifecycle-2026-10-08T05-27-37-571Z/observation.json. Other versions and platforms remain untested; this does not certify all toolkit flows.\n2026-10-08T10:53:27.759Z: Unity 7000.0.0a7, Windows x64. Isolated local activation, handshake, console and stdio MCP checks passed; isCoreCLR=true. Two fixture-only preference keys and an OS-selected port; default-install activation and other versions/platforms remain untested.\n2026-12-07T09:52:45.588Z: Unity 7000.0.0a16 (0745a91df592), Windows x64. Isolated local activation, handshake, console and stdio MCP checks passed; isCoreCLR=true. Two fixture-only preference keys and an OS-selected port; default-install activation and other versions/platforms remain untested."
         }
       }
     }
@@ -67,7 +69,14 @@
       {
         "id": "unity-2019-windows-exclusion",
         "band": "2019.4",
-        "editorVersion": "2019.4.40f1",
+        "editorVersion": "2019.4.41f1",
+        "editorRevision": "fb553f8fdd6c",
+        "platform": "Windows"
+      },
+      {
+        "id": "unity-2022-3-windows-local",
+        "band": "2020-2022 LTS",
+        "editorVersion": "2022.3.62f3",
         "platform": "Windows"
       },
       {
@@ -86,6 +95,14 @@
         "id": "unity-6000-windows-smoke",
         "band": "6.0-6.5",
         "editorVersion": "6000.3.9f1",
+        "editorRevision": "7a9955a4f2fa",
+        "platform": "Windows"
+      },
+      {
+        "id": "unity-7000-a16-windows-local",
+        "band": "Unity 7",
+        "editorVersion": "7000.0.0a16",
+        "editorRevision": "0745a91df592",
         "platform": "Windows"
       },
       {
