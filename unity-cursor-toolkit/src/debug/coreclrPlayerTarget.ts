@@ -402,9 +402,12 @@ function readUnityPlayerPdbName(dllPath: string): string | null {
 	return path.win32.basename(pdbPath).toLowerCase();
 }
 
+/** Player executables are Windows paths, so they compare without case on every host. */
 function sameExecutable(left: string, right: string): boolean {
+	const windowsPathKey = (value: string): string => path.resolve(value).toLowerCase();
+	if (windowsPathKey(left) === windowsPathKey(right)) return true;
 	try {
-		return pathKey(realPath(left)) === pathKey(realPath(right));
+		return windowsPathKey(realPath(left)) === windowsPathKey(realPath(right));
 	} catch {
 		return false;
 	}
