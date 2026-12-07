@@ -34,6 +34,9 @@ jobs:
   build:
     needs: check-changes
     runs-on: ubuntu-latest
+    outputs:
+      upm_version: ${{ steps.upm.outputs.upm_version }}
+      upm_sha256: ${{ steps.upm.outputs.upm_sha256 }}
     defaults:
       run:
         working-directory: unity-cursor-toolkit
@@ -64,6 +67,11 @@ jobs:
             require('fs').writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
           "
           echo "Stamped package.json -> ${VERSION}"
+
+      - name: Stamp UPM release version
+        if: github.ref == 'refs/heads/main'
+        id: upm
+        run: node scripts/stamp-upm-release.js "$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
 
       - run: npm ci
 
@@ -115,6 +123,13 @@ jobs:
           name: openvsx-extension-${{ needs.check-changes.outputs.build_version }}
           path: unity-cursor-toolkit/dist/openvsx/*.vsix
 
+      - uses: actions/upload-artifact@v7
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: upm-manifest-${{ needs.check-changes.outputs.build_version }}
+          path: Packages/com.rankupgames.unity-cursor-toolkit/package.json
+          if-no-files-found: error
+
       - name: Build summary
         if: always()
         run: |
@@ -129,6 +144,108 @@ jobs:
             echo "| OpenVSX Artifact | \`openvsx-extension-${{ needs.check-changes.outputs.build_version }}\` |"
             echo "| Status | ${{ job.status }} |"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  github-release:
+    if: github.ref == 'refs/heads/main'
+    needs: [check-changes, build]
+    runs-on: ubuntu-latest
+    environment: release-approval
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: vscode-extension-${{ needs.check-changes.outputs.build_version }}
+          path: dist/vscode
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: openvsx-extension-${{ needs.check-changes.outputs.build_version }}
+          path: dist/openvsx
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: upm-manifest-${{ needs.check-changes.outputs.build_version }}
+          path: dist/upm
+
+      - name: Tag the verified package and publish the release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check-changes.outputs.build_version }}
+          UPM_VERSION: ${{ needs.build.outputs.upm_version }}
+          UPM_SHA256: ${{ needs.build.outputs.upm_sha256 }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          [[ "$VERSION" =~ ^0\.8\.[1-9][0-9]*$ ]]
+          [[ "$UPM_VERSION" =~ ^[0-9]+\.[0-9]+\.[1-9][0-9]*$ ]]
+          [[ "$UPM_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          tag="v$VERSION"
+          vscode="dist/vscode/unity-cursor-toolkit-vscode-$VERSION.vsix"
+          openvsx="dist/openvsx/unity-cursor-toolkit-openvsx-$VERSION.vsix"
+          upm="Packages/com.rankupgames.unity-cursor-toolkit/package.json"
+          mirror="CursorUnityTool/$upm"
+          test -s "$vscode"
+          test -s "$openvsx"
+          existing_release=''
+          pinned_uplink=''
+          if existing_release="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets 2>/dev/null)"; then
+            pinned_uplink="$(jq -r '[.assets[].name | select(startswith("com.rankupgames.uplink-sdk-"))] |
+              if length <= 1 then .[0] // "" else error("Multiple Uplink packages in release") end' <<< "$existing_release")"
+          fi
+          uplink="$(bash .github/scripts/download-uplink-upm.sh dist/uplink "$pinned_uplink")"
+          assets=("$vscode" "$openvsx" "$uplink")
+          printf '%s  %s\n' "$UPM_SHA256" dist/upm/package.json | sha256sum --check
+          cp dist/upm/package.json "$upm"
+          cp dist/upm/package.json "$mirror"
+          git add -- "$upm" "$mirror"
+          tree="$(git write-tree)"
+          remote_tag="$(git ls-remote --refs --tags origin "refs/tags/$tag")"
+          if [[ -n "$remote_tag" ]]; then
+            git fetch --no-tags origin "refs/tags/$tag"
+            test "$(git rev-parse FETCH_HEAD^)" = "$GITHUB_SHA"
+            test "$(git rev-parse 'FETCH_HEAD^{tree}')" = "$tree"
+          else
+            commit="$(git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit-tree "$tree" -p "$GITHUB_SHA" -m "Release Unity Cursor Toolkit v$VERSION (UPM $UPM_VERSION)")"
+            git push origin "$commit:refs/tags/$tag"
+          fi
+          if [[ -z "$existing_release" ]]; then
+            {
+              printf 'Extension %s · UPM %s\n\n' "$VERSION" "$UPM_VERSION"
+              printf 'Use this Git URL to install the Unity package.\n\n'
+              printf '    https://github.com/%s.git?path=Packages/com.rankupgames.unity-cursor-toolkit#%s\n\n' "$GITHUB_REPOSITORY" "$tag"
+              printf 'Install the optional Uplink SDK archive using Add package from tarball in Unity 6000.0 or newer.\n'
+            } > "$RUNNER_TEMP/toolkit-release-notes.md"
+            gh release create "$tag" --verify-tag --repo "$GITHUB_REPOSITORY" \
+              --title "Unity Cursor Toolkit v$VERSION" --notes-file "$RUNNER_TEMP/toolkit-release-notes.md" \
+              --draft "${assets[@]}"
+          fi
+
+          draft="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)"
+          if [[ "$draft" == true ]]; then
+            names="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+            for asset in "${assets[@]}"; do
+              if ! grep -Fxq "$(basename "$asset")" <<< "$names"; then
+                gh release upload "$tag" "$asset" --repo "$GITHUB_REPOSITORY"
+              fi
+            done
+          fi
+          expected="$(for asset in "${assets[@]}"; do
+            checksum="$(sha256sum "$asset")"
+            printf '%s\tsha256:%s\n' "$(basename "$asset")" "${checksum%% *}"
+          done | LC_ALL=C sort)"
+          uploaded="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets \
+            --jq '.assets[] | [.name, .digest] | @tsv' | LC_ALL=C sort)"
+          if [[ "$expected" != "$uploaded" ]]; then
+            echo "::error::GitHub release assets differ from the validated packages"
+            exit 1
+          fi
+          if [[ "$draft" == true ]]; then
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
+          fi
 
   publish-openvsx:
     environment:

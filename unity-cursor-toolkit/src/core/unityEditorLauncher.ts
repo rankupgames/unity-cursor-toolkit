@@ -76,8 +76,14 @@ export interface UnityEditorLaunchResult extends UnityEditorLaunchPlan {
 	readonly reused: boolean;
 	readonly sessionOwned: boolean;
 	readonly launchId?: string;
+	readonly exit?: Promise<UnityEditorExit>;
 	processError?: UnityEditorLaunchError;
 	ownershipError?: UnityEditorLaunchError;
+}
+
+export interface UnityEditorExit {
+	readonly code: number | null;
+	readonly signal: NodeJS.Signals | null;
 }
 
 interface LaunchLockRecord {
@@ -124,7 +130,22 @@ export function resolveUnityEditorPath(projectPath: string, options: UnityEditor
 		}
 	}
 
-	return null;
+	if (platform !== 'win32' || !env.APPDATA) {
+		return null;
+	}
+
+	let installRoot: unknown;
+	try {
+		const settingsPath = path.win32.join(env.APPDATA, 'UnityHub', 'secondaryInstallPath.json');
+		const readFile = options.readFile ?? ((candidate: string) => fs.readFileSync(candidate, 'utf8'));
+		installRoot = JSON.parse(readFile(settingsPath));
+	} catch {
+		return null;
+	}
+	if (typeof installRoot !== 'string' || !path.win32.isAbsolute(installRoot)) {
+		return null;
+	}
+	return boundedUnityCandidate(installRoot, version, ['Editor', 'Unity.exe'], path.win32).find(exists) ?? null;
 }
 
 export function readUnityProjectVersion(projectPath: string): string | null {
@@ -145,7 +166,13 @@ export function parseUnityProjectVersion(versionText: string): string | null {
 	return version != null && UNITY_EDITOR_VERSION_PATTERN.test(version) ? version : null;
 }
 
-export function matchesUnityProjectInfo(projectPath: string, expectedVersion: string | null, response: Record<string, unknown> | null): boolean {
+export function matchesUnityProjectInfo(
+	projectPath: string,
+	expectedVersion: string | null,
+	response: Record<string, unknown> | null,
+	expectedPid?: number,
+	{ allowMissingPid = false }: { allowMissingPid?: boolean } = {}
+): boolean {
 	const result = response?.result;
 	let projectInfo: Record<string, unknown> | null = null;
 	if (typeof result === 'string') {
@@ -168,7 +195,8 @@ export function matchesUnityProjectInfo(projectPath: string, expectedVersion: st
 		return false;
 	}
 	// Exact version matching prevents attachment to a different installed Editor.
-	return projectInfo?.unityVersion === expectedVersion;
+	return response?.error !== true && projectInfo?.unityVersion === expectedVersion
+		&& (expectedPid == null || projectInfo.editorPid === expectedPid || (allowMissingPid && projectInfo.editorPid === undefined));
 }
 
 function normalizeUnityProjectPath(projectPath: string): string {
@@ -232,7 +260,9 @@ function launchUnityEditorFromPlan(plan: UnityEditorLaunchPlan, options: UnityEd
 		}
 		throw new UnityEditorLaunchError('launch-failed', `Failed to launch Unity Editor for ${projectPath}: ${error instanceof Error ? error.message : String(error)}`, error);
 	}
-	const result: UnityEditorLaunchResult = { ...plan, pid: child.pid, reused: false, sessionOwned: true, launchId };
+	let reportExit!: (exit: UnityEditorExit) => void;
+	const exit = new Promise<UnityEditorExit>(resolve => { reportExit = resolve; });
+	const result: UnityEditorLaunchResult = { ...plan, pid: child.pid, reused: false, sessionOwned: true, launchId, exit };
 	if (typeof child.pid === 'number') {
 		activeHideSessions.set(launchId, child.pid);
 	}
@@ -243,6 +273,7 @@ function launchUnityEditorFromPlan(plan: UnityEditorLaunchPlan, options: UnityEd
 			error
 		);
 		releaseLaunchLock(plan, child.pid, lockHandle);
+		if (child.pid == null) reportExit({ code: null, signal: null });
 	});
 	child.once('exit', (code: number | null, signal: NodeJS.Signals | null) => {
 		if (result.processError == null) {
@@ -252,6 +283,7 @@ function launchUnityEditorFromPlan(plan: UnityEditorLaunchPlan, options: UnityEd
 			);
 		}
 		releaseLaunchLock(plan, child.pid, lockHandle);
+		reportExit({ code, signal });
 	});
 	child.unref();
 	scheduleHideUnityEditor(
@@ -714,8 +746,15 @@ export async function hideUnityEditor(pid?: number, platform: NodeJS.Platform = 
 
 function executeHideUnityEditor(pid: number, platform: NodeJS.Platform): Promise<boolean> {
 	if (platform === 'darwin') {
-		const selector = `every process whose unix id is ${pid}`;
-		return runHideCommand('osascript', ['-e', `tell application "System Events" to set visible of ${selector} to false`]);
+		return runHideCommand('osascript', ['-e', [
+			'tell application "System Events"',
+			`set matches to every application process whose unix id is ${pid}`,
+			'if (count of matches) is not 1 then error "Unity window owner not found"',
+			'set target to item 1 of matches',
+			'set visible of target to false',
+			'if visible of target then error "Unity is still visible"',
+			'end tell'
+		].join('\n')]);
 	}
 
 	if (platform === 'win32') {
@@ -725,18 +764,38 @@ function executeHideUnityEditor(pid: number, platform: NodeJS.Platform): Promise
 			'using System;',
 			'using System.Runtime.InteropServices;',
 			'public static class UCTShowWindow {',
+			'  private delegate bool WindowVisitor(IntPtr window, IntPtr state);',
+			'  [DllImport("user32.dll")] private static extern bool EnumWindows(WindowVisitor visitor, IntPtr state);',
+			'  [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);',
 			'  [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);',
 			'  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);',
+			'  public static int[] Inspect(uint processId, bool hide) {',
+			'    int found = 0;',
+			'    int visible = 0;',
+			'    bool enumerated = EnumWindows((window, state) => {',
+			'      uint owner;',
+			'      GetWindowThreadProcessId(window, out owner);',
+			'      if (owner != processId) return true;',
+			'      found++;',
+			'      if (!IsWindowVisible(window)) return true;',
+			'      visible++;',
+			'      if (hide) ShowWindowAsync(window, 0);',
+			'      return true;',
+			'    }, IntPtr.Zero);',
+			'    if (!enumerated) throw new InvalidOperationException("Could not inspect Editor windows.");',
+			'    return new[] { found, visible };',
+			'  }',
 			'}',
 			'"@',
 			'try {',
 			'  Add-Type -TypeDefinition $code -ErrorAction Stop;',
 			`  $p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue;`,
-			'  if (-not $p -or $p.MainWindowHandle -eq 0) { exit 1 }',
-			'  # ShowWindowAsync returns prior visibility; verify the final state instead.',
-			'  [UCTShowWindow]::ShowWindowAsync($p.MainWindowHandle, 0) | Out-Null;',
+			'  if (-not $p) { exit 1 }',
+			'  $before = [UCTShowWindow]::Inspect($p.Id, $true);',
+			'  if ($before[0] -eq 0) { exit 1 }',
 			'  Start-Sleep -Milliseconds 100;',
-			'  if ([UCTShowWindow]::IsWindowVisible($p.MainWindowHandle)) { exit 1 }',
+			'  $after = [UCTShowWindow]::Inspect($p.Id, $false);',
+			'  if ($after[0] -eq 0 -or $after[1] -ne 0) { exit 1 }',
 			'  exit 0',
 			'} catch {',
 			'  exit 1',
