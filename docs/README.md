@@ -8,6 +8,7 @@ records for Unity Cursor Toolkit.
 - [AI agent guide](AI_AGENTS.md)
 - [MCP client setup](MCP_CLIENTS.md)
 - [Runtime game commands](GAME_COMMANDS.md)
+- [CoreCLR debugger acquisition](CORECLR_DEBUGGER.md)
 - [Unity licensing for remote workflows](LICENSING.md) — Editor and Player lanes,
   BYOL, hosting boundaries, and approved activation
 

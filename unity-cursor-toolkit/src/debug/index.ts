@@ -1,5 +1,5 @@
 /**
- * Debug Module -- MonoDebugger integration, launch.json, attach command.
+ * Debug Module -- Unity debugger registration, launch.json, and attach command.
  *
  * Author: Miguel A. Lopez
  * Company: Rank Up Games LLC
@@ -9,9 +9,13 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import type { ICommandSender, IModule, ModuleContext, IStatusBarContributor, QuickAccessAction } from '../core/interfaces';
 import { UnityDebugAdapterDescriptorFactory } from './debugAdapter';
-import { generateLaunchJson, UNITY_EDITOR_ATTACH_NAME } from './launchJsonGenerator';
+import { CORECLR_DEBUG_TYPE, CoreClrDebugAdapterDescriptorFactory, resolveCoreClrAttachTarget, resolveCoreClrDebugConfiguration, resolveCoreClrPlayerDebugConfiguration } from './coreclrDebugAdapter';
+import { acquireCoreClrDebugger } from './coreclrDebuggerAcquisition';
+import { assertCoreClrPlayerHost } from './coreclrPlayerTarget';
+import { generateLaunchJson, UNITY_CORECLR_EDITOR_ATTACH_NAME, UNITY_EDITOR_ATTACH_NAME } from './launchJsonGenerator';
 import { getLinkedProjectPath } from '../project/index';
-import { getDebuggerType } from '../core/runtimeCapabilities';
+import { getDebuggerType, RuntimeCapabilityError } from '../core/runtimeCapabilities';
+import type { RuntimeCapabilities } from '../core/runtimeCapabilities';
 
 const DEBUG_TYPE = 'unityCursorToolkit.debug';
 const SET_OPTIMIZATION = 'unity-cursor-toolkit.debug.setCodeOptimization';
@@ -61,6 +65,18 @@ export class DebugModule implements IModule {
 			status.mode = mode;
 			return mode;
 		};
+		const checkEditorOptimization = async (projectPath: string): Promise<boolean> => {
+			const generation = connectionGeneration;
+			const mode = await readOptimization().catch(() => undefined);
+			if (!isCurrentEditor(projectPath, generation)) {
+				void vscode.window.showErrorMessage('The Unity connection changed. Try again.');
+				return false;
+			}
+			if (mode != null && mode !== 'Debug') {
+				void vscode.window.showWarningMessage(`Unity Code Optimization is ${mode}. Use "${SET_OPTIMIZATION_TITLE}" to select Debug before attaching.`);
+			}
+			return true;
+		};
 		const prepareLaunchConfig = async (projectPath: string): Promise<'ready' | 'unsaved' | 'skipped'> => {
 			const generation = connectionGeneration;
 			const isCurrent = () => isCurrentEditor(projectPath, generation);
@@ -69,7 +85,13 @@ export class DebugModule implements IModule {
 				&& (document.uri.scheme === 'file' || document.uri.scheme === 'untitled')
 				&& path.relative(launchPath, document.uri.fsPath) === '');
 			try {
-				await generateLaunchJson(projectPath, () => isCurrent() && !hasUnsavedEdits());
+				let runtime: RuntimeCapabilities | undefined;
+				try {
+					runtime = ctx.connectionManager.getRuntimeCapabilities();
+				} catch (error) {
+					if (!(error instanceof RuntimeCapabilityError)) throw error;
+				}
+				await generateLaunchJson(projectPath, () => isCurrent() && !hasUnsavedEdits(), runtime);
 				if (!isCurrent()) return 'skipped';
 				return hasUnsavedEdits() ? 'unsaved' : 'ready';
 			} catch (error: unknown) {
@@ -97,17 +119,7 @@ export class DebugModule implements IModule {
 						vscode.window.showErrorMessage(String(error));
 						return undefined;
 					}
-					if (projectPath) {
-						const generation = connectionGeneration;
-						const mode = await readOptimization().catch(() => undefined);
-						if (!isCurrentEditor(projectPath, generation)) {
-							void vscode.window.showErrorMessage('The Unity connection changed. Try again.');
-							return undefined;
-						}
-						if (mode != null && mode !== 'Debug') {
-							void vscode.window.showWarningMessage(`Unity Code Optimization is ${mode}. Use "${SET_OPTIMIZATION_TITLE}" to select Debug before attaching.`);
-						}
-					}
+					if (projectPath && !await checkEditorOptimization(projectPath)) return undefined;
 					config.debugPort = config.debugPort ?? 56000;
 				}
 				return config;
@@ -116,11 +128,53 @@ export class DebugModule implements IModule {
 		this.disposables.push(
 			vscode.debug.registerDebugConfigurationProvider(DEBUG_TYPE, configProvider)
 		);
+		const coreClrFactory = new CoreClrDebugAdapterDescriptorFactory(ctx.connectionManager, async () => {
+			const settings = vscode.workspace.getConfiguration('unityCursorToolkit.debug.coreclr');
+			const debuggerInfo = await acquireCoreClrDebugger({
+				storageRoot: ctx.extensionContext.globalStorageUri.fsPath,
+				debuggerPath: settings.get<string>('debuggerPath'),
+				autoDownload: settings.get('autoDownload', true)
+			});
+			return debuggerInfo.executablePath;
+		});
+		this.disposables.push(
+			vscode.debug.registerDebugAdapterDescriptorFactory(CORECLR_DEBUG_TYPE, coreClrFactory),
+			vscode.debug.registerDebugConfigurationProvider(CORECLR_DEBUG_TYPE, {
+				async resolveDebugConfigurationWithSubstitutedVariables(_folder, config) {
+					try {
+						if (config.target === 'player') {
+							assertCoreClrPlayerHost();
+							if (config.playerPath != null) return await resolveCoreClrPlayerDebugConfiguration(config);
+							const [player] = await vscode.window.showOpenDialog({
+								title: 'Select a CoreCLR Development Player',
+								filters: { 'Windows executable': ['exe'] },
+								canSelectMany: false
+							}) ?? [];
+							return player ? await resolveCoreClrPlayerDebugConfiguration({ ...config, playerPath: player.fsPath }) : undefined;
+						}
+						const projectPath = requireLinkedEditor();
+						const resolved = resolveCoreClrDebugConfiguration(config, ctx.connectionManager);
+						return await checkEditorOptimization(projectPath) ? resolved : undefined;
+					} catch (error) {
+						void vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error));
+						return undefined;
+					}
+				}
+			})
+		);
 
 		ctx.registerCommand('unity-cursor-toolkit.debug.attach', async () => {
 			let projectPath: string;
+			let attachName = UNITY_EDITOR_ATTACH_NAME;
 			try {
-				projectPath = requireMonoEditor();
+				projectPath = requireLinkedEditor();
+				const runtime = ctx.connectionManager.getRuntimeCapabilities();
+				if (runtime.isCoreCLR) {
+					resolveCoreClrAttachTarget(ctx.connectionManager);
+					attachName = UNITY_CORECLR_EDITOR_ATTACH_NAME;
+				} else {
+					getDebuggerType(runtime);
+				}
 			} catch (error) {
 				vscode.window.showErrorMessage(String(error));
 				return;
@@ -132,7 +186,7 @@ export class DebugModule implements IModule {
 			if (preparation !== 'ready') return;
 			await vscode.debug.startDebugging(
 				vscode.workspace.getWorkspaceFolder(vscode.Uri.file(projectPath)),
-				UNITY_EDITOR_ATTACH_NAME
+				attachName
 			);
 		});
 
@@ -160,7 +214,7 @@ export class DebugModule implements IModule {
 			connectionGeneration++;
 			status.mode = undefined;
 			try {
-				const projectPath = requireMonoEditor();
+				const projectPath = requireLinkedEditor();
 				void readOptimization().catch(() => {});
 				void prepareLaunchConfig(projectPath);
 			} catch { return; }

@@ -36,7 +36,7 @@ bounded static metadata. It does not rewrite scripts or certify a migration.
 | Runtime | Debugger position |
 | --- | --- |
 | Mono | Existing Editor/Development Player soft-debugger adapter |
-| CoreCLR, exact 7000.0.0a7 | Feasibility failed; shipping blocked, with no verified breakpoint, step, or locals flow |
+| CoreCLR | [Preview Editor and Development Player attach](https://github.com/rankupgames/unity-cursor-toolkit/blob/main/docs/CORECLR_DEBUGGER.md) verified with DNCDbg v1.3.0 on Unity 7000.0.0a16, Windows x64 |
 
 Read the [repository documentation](https://github.com/rankupgames/unity-cursor-toolkit#readme)
 for the capability matrix, compatibility proof limits, backend experiments,
