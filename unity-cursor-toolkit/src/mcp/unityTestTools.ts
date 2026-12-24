@@ -1,5 +1,6 @@
 import * as crypto from 'crypto';
 import * as path from 'path';
+import { setTimeout as delay } from 'timers/promises';
 import type { ICommandSender, IToolProvider, ToolCallContext, ToolDefinition, ToolResult } from '../core/interfaces';
 import { UnityCliTestAdapter } from '../core/unityCliTestAdapter';
 import { redactUnityTestText } from '../core/unityTestPrivacy';
@@ -69,18 +70,29 @@ export class UnityTestMcpTools implements IToolProvider {
 		let expired = false;
 		let owner: Record<string, unknown> | undefined;
 		let finished = false;
+		const interruptible = (pending: Promise<Record<string, unknown> | null>, signal = controller.signal): Promise<Record<string, unknown> | null> => new Promise((resolve, reject) => {
+			const stop = () => resolve(null);
+			if (signal.aborted) { pending.catch(() => undefined); resolve(null); return; }
+			signal.addEventListener('abort', stop, { once: true });
+			pending.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop)).catch(() => undefined);
+		});
 		const stopOwned = async (): Promise<boolean> => {
 			if (!owner || finished) { return true; }
-			const deadline = Date.now() + 15000;
-			let action = 'cancel';
-			do {
-				const reply = await this.sender.request('mcpToolCall', { toolName: 'test_runner', args: { action, ...owner } });
-				const parsed = this.readSnapshot(reply?.result, snapshot, Number(owner.editorPid), projectPath);
-				if (parsed && terminal.has(parsed.status) && object(reply?.result)?.workStopped === true) { finished = true; return true; }
-				action = 'status';
-				await new Promise(resolve => setTimeout(resolve, 250));
-			} while (Date.now() < deadline);
-			return false;
+			const cleanup = new AbortController();
+			const timer = setTimeout(() => cleanup.abort(), 15_000);
+			try {
+				let action = 'cancel';
+				let cancelAcknowledged = false;
+				while (!cleanup.signal.aborted) {
+					const reply = await interruptible(this.sender.request('mcpToolCall', { toolName: 'test_runner', args: { action, ...owner } }), cleanup.signal).catch(() => null);
+					const parsed = this.readSnapshot(reply?.result, snapshot, Number(owner.editorPid), projectPath);
+					if (parsed && terminal.has(parsed.status) && object(reply?.result)?.workStopped === true) { finished = true; return true; }
+					if (action === 'cancel') { cancelAcknowledged = parsed?.status === 'running' || parsed?.status === 'discovering'; }
+					action = action === 'cancel' || cancelAcknowledged ? 'status' : 'cancel';
+					await delay(250, undefined, { signal: cleanup.signal }).catch(() => undefined);
+				}
+				return false;
+			} finally { clearTimeout(timer); }
 		};
 		const stoppedError = async (code: string, message: string): Promise<UnityTestSnapshot> => {
 			let confirmed = false;
@@ -107,12 +119,6 @@ export class UnityTestMcpTools implements IToolProvider {
 			} finally { stop(); request.signal?.removeEventListener('abort', stop); }
 		};
 		const timer = setTimeout(() => { expired = true; controller.abort(); }, timeoutMs);
-		const interruptible = (pending: Promise<Record<string, unknown> | null>): Promise<Record<string, unknown> | null> => new Promise((resolve, reject) => {
-			const stop = () => resolve(null);
-			if (controller.signal.aborted) { pending.catch(() => undefined); resolve(null); return; }
-			controller.signal.addEventListener('abort', stop, { once: true });
-			pending.then(resolve, reject).finally(() => controller.signal.removeEventListener('abort', stop)).catch(() => undefined);
-		});
 		try {
 			const request: UnityTestRequest = { projectPath, mode: snapshot.mode, filters, timeoutMs, signal: controller.signal, dryRun: list };
 			if (requested === 'cli') { return list ? await this.cli.listTests(request) : await cliRun(request); }
@@ -159,10 +165,7 @@ export class UnityTestMcpTools implements IToolProvider {
 					context.reportProgress?.(completed, snapshot.summary.total, snapshot.backend + ' ' + snapshot.editorVersion + ': ' + snapshot.status);
 					if (terminal.has(snapshot.status)) { finished = true; return snapshot; }
 				}
-				await new Promise<void>(resolve => {
-					const done = () => { clearTimeout(wait); controller.signal.removeEventListener('abort', done); resolve(); };
-					const wait = setTimeout(done, 1000); controller.signal.addEventListener('abort', done, { once: true });
-				});
+				await delay(1000, undefined, { signal: controller.signal }).catch(() => undefined);
 				if (!controller.signal.aborted) { result = await interruptible(this.sender.request('mcpToolCall', { toolName: 'test_runner', args: { action: 'status', ...owner } })); }
 			}
 		} catch { return await stoppedError('test_operation_failed', 'The test operation failed. No alternative backend was started.'); }

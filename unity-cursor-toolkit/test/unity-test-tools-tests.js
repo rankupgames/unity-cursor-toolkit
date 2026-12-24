@@ -3,6 +3,7 @@
 const assert = require('assert');
 const path = require('path');
 const os = require('os');
+const { mock } = require('node:test');
 const { UnityTestMcpTools } = require('../out/mcp/unityTestTools');
 const project = path.join(os.tmpdir(), 'uct-provider-unit-project');
 const version = '6000.6.4f1', pid = 414141;
@@ -259,9 +260,53 @@ async function main() {
 		const f = fixture({ handle: args => { if (args.action === 'run') throw new Error('private transport detail'); return { result: snapshot(args, 'cancelled', ['not_run']) }; } });
 		const result = await f.provider.execute('run_tests', request); error(result, 'test_operation_failed'); assert.strictEqual(f.calls.at(-1).action, 'cancel'); assert.ok(!JSON.stringify(result).includes('private transport detail')); assert.strictEqual(f.cliCalls.length, 0);
 	});
-	await test('unconfirmed owned stop is typed and never selects another backend', async () => {
-		const f = fixture({ handle: args => { if (args.action === 'cancel') throw new Error('fixture disconnect'); return { result: {} }; } });
-		error(await f.provider.execute('run_tests', request), 'cancellation_unconfirmed'); assert.deepStrictEqual(f.calls.map(call => call.action), ['capabilities', 'run', 'cancel']); assert.strictEqual(f.cliCalls.length, 0);
+	await test('owned cancellation retries when replies are lost and still requires stop confirmation', async () => {
+		const controller = new AbortController();
+		const f = fixture({ handle: (args, calls) => {
+			if (args.action === 'run') controller.abort();
+			if (calls.length === 3) throw new Error('fixture disconnect');
+			return { result: args.action === 'cancel' ? snapshot(args, 'cancelled', ['not_run']) : snapshot(args, 'running', ['not_run']) };
+		} });
+		error(await f.provider.execute('run_tests', { ...request, backend: 'auto' }, { signal: controller.signal }), 'cancelled');
+		assert.deepStrictEqual(f.calls.map(call => call.action), ['capabilities', 'run', 'cancel', 'status', 'cancel']);
+		const { action, filter, timeoutMs, ...owner } = f.calls[1];
+		for (const { action, ...target } of f.calls.slice(2)) assert.deepStrictEqual(target, owner);
+		assert.strictEqual(f.cliCalls.length, 0);
+	});
+	await test('unanswered owned cancellation or status cannot exceed the shared stop deadline', async () => {
+		const flush = () => new Promise(resolve => setImmediate(resolve));
+		for (const unanswered of ['cancel', 'status']) {
+			const controller = new AbortController();
+			let reply, result, pending;
+			const f = fixture({ handle: args => {
+				if (args.action === 'run' && !controller.signal.aborted) controller.abort();
+				if (args.action === unanswered) return new Promise(resolve => { reply = () => resolve({ result: snapshot(args, 'cancelled', ['not_run']) }); });
+				return { result: snapshot(args, 'running', ['not_run']) };
+			} });
+			mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+			try {
+				pending = f.provider.execute('run_tests', { ...request, backend: 'auto' }, { signal: controller.signal }).then(value => { result = value; });
+				await flush();
+				mock.timers.tick(250);
+				await flush();
+				assert.strictEqual(f.calls.at(-1).action, unanswered);
+				mock.timers.tick(14_749);
+				await flush();
+				assert.strictEqual(result, undefined);
+				mock.timers.tick(1);
+				await flush();
+				assert.ok(result, `The provider is still waiting for ${unanswered}.`);
+				error(result, 'cancellation_unconfirmed');
+				reply();
+				await flush();
+				assert.deepStrictEqual(f.calls.map(call => call.action), ['capabilities', 'run', 'cancel', ...(unanswered === 'status' ? ['status'] : [])]);
+				assert.strictEqual(f.cliCalls.length, 0);
+			} finally {
+				reply?.();
+				mock.timers.reset();
+				await pending;
+			}
+		}
 	});
 	await test('one provider rejects concurrent ownership and releases it after completion', async () => {
 		let release; const waiting = new Promise(resolve => { release = resolve; });
