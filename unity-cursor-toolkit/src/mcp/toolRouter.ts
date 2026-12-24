@@ -14,6 +14,12 @@ interface RegisteredTool {
 	readonly definition: ToolDefinition;
 }
 
+function declaresDryRun(tool: ToolDefinition): boolean {
+	const properties = tool.inputSchema.properties;
+	return properties != null && typeof properties === 'object'
+		&& Object.getOwnPropertyDescriptor(properties, 'dryRun')?.value?.type === 'boolean';
+}
+
 export class ToolRouter {
 	private readonly tools = new Map<string, RegisteredTool>();
 	private readonly aliases = new Map<string, RegisteredTool[]>();
@@ -65,7 +71,8 @@ export class ToolRouter {
 		const canonicalName = selected.definition.name;
 		let result: ToolResult;
 		if (this.readOnly && (!isToolCallClassified(canonicalName, args)
-			|| (canonicalName !== 'toolkit.run_tests' && isMutatingToolCall(canonicalName, args) && !isDryRun(args)))) {
+			|| (canonicalName !== 'toolkit.run_tests' && isMutatingToolCall(canonicalName, args)
+				&& (!isDryRun(args) || !declaresDryRun(selected.definition))))) {
 			result = this.failure('policy_refused', readOnlyRefusalMessage(canonicalName, selected.origin));
 		} else {
 			result = await selected.provider.handleToolCall(selected.localName, args, context);

@@ -94,6 +94,16 @@ async function main() {
    assert.deepStrictEqual(entry._meta, { origin: 'toolkit', canonicalName: 'toolkit.read_console', aliases: ['read_console'] });
   } finally { await runtime.dispose(); }
  });
+ await test('read-only router refuses undeclared preview support before calling the provider', async () => {
+  const router = new ToolRouter(true), calls = [];
+  router.register(provider(['manage_gameobject'], calls));
+  for (const name of ['manage_gameobject', 'toolkit.manage_gameobject']) {
+   const reply = await router.routeToolCall(name, { dryRun: true });
+   assert.equal(calls.length, 0);
+   assert.equal(reply.isError, true);
+   assert.equal(JSON.parse(reply.content[0].text).error.code, 'policy_refused');
+  }
+ });
  await test('canonical and legacy mutations share read-only refusal and dry-run plan without transport', async () => {
   const runtime = createStandaloneMcpRuntime(true); let calls = 0; runtime.connection.request = async () => { calls++; throw Error('Unexpected backend traffic'); };
   try { for (const name of ['manage_gameobject','toolkit.manage_gameobject']) {

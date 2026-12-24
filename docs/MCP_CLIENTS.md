@@ -209,7 +209,7 @@ Project-scoped `.mcp.json`:
 }
 ```
 
-Read-only mode is recommended for shared project configs. Agents can still call mutating tools with `dryRun: true` to preview normalized commands.
+Read-only mode is recommended for shared project configs. In read-only mode, a mutating tool must declare a boolean `dryRun` input to accept a preview. Pass `dryRun: true` to preview its normalized command.
 
 ## VS Code Copilot Agent Mode
 
