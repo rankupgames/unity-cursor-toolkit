@@ -4,7 +4,8 @@
 
 import * as fs from 'fs/promises';
 import * as http from 'http';
-import type { AddressInfo } from 'net';
+import { randomBytes } from 'crypto';
+import type { AddressInfo, Socket } from 'net';
 import type { ICommandSender, IToolProvider, ToolDefinition, ToolResult } from '../core/interfaces';
 import { getToolAnnotations, isDryRun, withDryRunProperty } from './toolMetadata';
 import type { StandaloneUnityMessage } from './standaloneConnection';
@@ -39,20 +40,28 @@ interface ViewportSession {
 	readonly height: number;
 	readonly quality: number;
 	readonly hostSession: UnityHostSessionSnapshot;
-	streamUrl: string;
+	readonly streamUrl: string;
 	latestFrame?: ViewportFrame;
 	latestBytes?: Buffer;
+	stopRequest?: Promise<boolean>;
+}
+
+interface ViewportListener {
+	readonly server: http.Server;
+	readonly sockets: Set<Socket>;
+	readonly port: number;
 }
 
 export class ViewportStreamMcpTools implements IToolProvider {
 
 	public readonly toolGroupName = 'viewport';
 
-	private server: http.Server | undefined;
-	private serverReady: Promise<http.Server> | undefined;
-	private clients = new Set<http.ServerResponse>();
-	private port: number | null = null;
+	private listener: ViewportListener | undefined;
+	private serverReady: Promise<ViewportListener> | undefined;
+	private readonly clients = new Set<http.ServerResponse>();
 	private session: ViewportSession | undefined;
+	private disposal: Promise<void> | undefined;
+	private readonly pendingStops = new Set<ViewportSession>();
 
 	constructor(private readonly commandSender: ICommandSender) {}
 
@@ -120,12 +129,17 @@ export class ViewportStreamMcpTools implements IToolProvider {
 		}
 	}
 
-	public async dispose(): Promise<void> {
-		await this.closeServer();
+	public dispose(): Promise<void> {
+		return this.disposal ??= this.closeStream().then(stopped => {
+			if (!stopped) { throw new Error('Unity did not confirm the viewport stream stopped.'); }
+		}).catch(error => {
+			this.disposal = undefined;
+			throw error;
+		});
 	}
 
 	private async start(args: Record<string, unknown>): Promise<ToolResult> {
-		const sessionId = `viewport_${Date.now()}`;
+		const sessionId = 'viewport_' + randomBytes(16).toString('hex');
 		const width = getPositiveNumber(args, 'width', 640);
 		const height = getPositiveNumber(args, 'height', 360);
 		const fps = getPositiveNumber(args, 'fps', 10);
@@ -148,11 +162,19 @@ export class ViewportStreamMcpTools implements IToolProvider {
 			});
 		}
 
-		const server = await this.ensureServer(requestedPort).catch((error: Error) => error);
-		if (server instanceof Error || this.server !== server) {
-			return jsonResult({ success: false, error: server instanceof Error ? server.message : 'Viewport stream stopped while starting.' }, true);
+		if (this.disposal) {
+			return jsonResult({ success: false, error: 'Viewport tools are shutting down.' }, true);
 		}
-		const streamUrl = `http://127.0.0.1:${this.port}/viewport.mjpg`;
+		for (const pending of this.pendingStops) {
+			if (!await this.stopUnitySession(pending)) {
+				return jsonResult({ success: false, error: 'Unity did not confirm the previous viewport stream stopped.' }, true);
+			}
+		}
+		const listener = await this.ensureServer(requestedPort).catch((error: Error) => error);
+		if (listener instanceof Error || this.listener !== listener) {
+			return jsonResult({ success: false, error: listener instanceof Error ? listener.message : 'Viewport stream stopped while starting.' }, true);
+		}
+		const streamUrl = `http://127.0.0.1:${listener.port}/viewport.mjpg`;
 		const session: ViewportSession = {
 			sessionId,
 			startedAt: new Date().toISOString(),
@@ -164,18 +186,31 @@ export class ViewportStreamMcpTools implements IToolProvider {
 			streamUrl,
 			hostSession: buildViewportHostSessionSnapshot({ sessionId, host, view, captureMode, width, height, fps, quality, streamUrl })
 		};
+		const previous = this.session;
 		this.session = session;
+		const superseded = () => jsonResult({ success: false, error: 'Viewport stream start was superseded.' }, true);
+		if (previous) {
+			const stopped = await this.stopUnitySession(previous);
+			if (this.session !== session) {
+				return superseded();
+			}
+			if (!stopped) {
+				await this.closeServer();
+				return jsonResult({ success: false, error: 'Unity did not confirm the previous viewport stream stopped.' }, true);
+			}
+		}
 
 		const unity = await this.commandSender.request('mcpToolCall', {
 			toolName: 'viewport_stream',
 			args: { action: 'start', sessionId, width, height, fps, quality, host, view, captureMode }
-		});
+		}).catch(() => null);
 
-		if (this.session !== session || this.server !== server) {
-			return jsonResult({ success: false, error: 'Viewport stream start was superseded.' }, true);
+		if (this.session !== session) {
+			await this.stopUnitySession(session);
+			return superseded();
 		}
 		if (unity == null || isUnityFailure(unity.result)) {
-			await this.closeServer();
+			await this.closeStream();
 			return jsonResult({
 				success: false,
 				error: unity == null ? 'Unity did not respond to viewport_stream start.' : 'Unity rejected viewport_stream start.',
@@ -192,13 +227,37 @@ export class ViewportStreamMcpTools implements IToolProvider {
 
 	private async stop(args: Record<string, unknown>): Promise<ToolResult> {
 		if (isDryRun(args)) {
-			return jsonResult({ success: true, dryRun: true, command: 'mcpToolCall', toolName: 'viewport_stream', args: { action: 'stop' } });
+			return jsonResult({ success: true, dryRun: true, command: 'mcpToolCall', toolName: 'viewport_stream',
+				args: { action: 'stop', sessionId: this.session?.sessionId } });
 		}
 
 		const previous = this.getStatus();
-		await this.commandSender.request('mcpToolCall', { toolName: 'viewport_stream', args: { action: 'stop' } });
-		await this.closeServer();
+		if (!await this.closeStream()) {
+			return jsonResult({ success: false, error: 'Unity did not confirm the viewport stream stopped.' }, true);
+		}
 		return jsonResult({ success: true, stopped: previous });
+	}
+
+	private async closeStream(): Promise<boolean> {
+		const sessions = new Set(this.pendingStops);
+		if (this.session) { sessions.add(this.session); }
+		const [, ...stopped] = await Promise.all([this.closeServer(), ...[...sessions].map(session => this.stopUnitySession(session))]);
+		return stopped.every(Boolean);
+	}
+
+	private stopUnitySession(session: ViewportSession | undefined): Promise<boolean> {
+		if (!session) {
+			return Promise.resolve(true);
+		}
+		this.pendingStops.add(session);
+		return session.stopRequest ??= this.commandSender.request('mcpToolCall', {
+			toolName: 'viewport_stream',
+			args: { action: 'stop', sessionId: session.sessionId }
+		}).then(response => (response?.result as { success?: unknown } | undefined)?.success === true, () => false).then(stopped => {
+			if (stopped) { this.pendingStops.delete(session); }
+			else { session.stopRequest = undefined; }
+			return stopped;
+		});
 	}
 
 	private async input(args: Record<string, unknown>): Promise<ToolResult> {
@@ -222,28 +281,30 @@ export class ViewportStreamMcpTools implements IToolProvider {
 	}
 
 	/** Shares one pending listen across concurrent starts; a listener that a stop superseded closes itself. */
-	private ensureServer(requestedPort: number): Promise<http.Server> {
+	private ensureServer(requestedPort: number): Promise<ViewportListener> {
 		if (this.serverReady) {
 			return this.serverReady;
 		}
 
-		const server = http.createServer((request, response) => {
-			void this.handleHttpRequest(request, response);
+		const server = http.createServer((request, response) => this.handleHttpRequest(request, response));
+		const sockets = new Set<Socket>();
+		server.on('connection', (socket) => {
+			sockets.add(socket);
+			socket.once('close', () => sockets.delete(socket));
 		});
-		const ready: Promise<http.Server> = new Promise<void>((resolve, reject) => {
+		const ready: Promise<ViewportListener> = new Promise<ViewportListener>((resolve, reject) => {
 			server.once('error', reject);
 			server.listen(requestedPort, '127.0.0.1', () => {
 				server.removeListener('error', reject);
-				resolve();
+				resolve({ server, sockets, port: (server.address() as AddressInfo).port });
 			});
-		}).then(async () => {
+		}).then(async listener => {
 			if (this.serverReady !== ready) {
-				await closeHttpServer(server);
+				await closeHttpListener(listener);
 				throw new Error('Viewport stream stopped while starting.');
 			}
-			this.server = server;
-			this.port = (server.address() as AddressInfo).port;
-			return server;
+			this.listener = listener;
+			return listener;
 		}, (error: Error) => {
 			if (this.serverReady === ready) {
 				this.serverReady = undefined;
@@ -254,7 +315,7 @@ export class ViewportStreamMcpTools implements IToolProvider {
 		return ready;
 	}
 
-	private async handleHttpRequest(request: http.IncomingMessage, response: http.ServerResponse): Promise<void> {
+	private handleHttpRequest(request: http.IncomingMessage, response: http.ServerResponse): void {
 		const url = request.url ?? '/';
 		if (url === '/status.json') {
 			writeJson(response, { success: true, status: this.getStatus() });
@@ -285,21 +346,25 @@ export class ViewportStreamMcpTools implements IToolProvider {
 			'Pragma': 'no-cache'
 		});
 		this.clients.add(response);
-		request.on('close', () => this.clients.delete(response));
+		response.once('close', () => this.clients.delete(response));
 		if (this.session?.latestBytes) {
 			writeMjpegFrame(response, this.session.latestBytes);
 		}
 	}
 
 	private async publishFrame(frame: ViewportFrame): Promise<void> {
-		if (this.session == null) {
+		const session = this.session;
+		if (!session) {
 			return;
 		}
 
 		try {
 			const bytes = frame.data != null ? decodeFrameData(frame.data) : await fs.readFile(frame.path ?? '');
-			this.session.latestFrame = frame;
-			this.session.latestBytes = bytes;
+			if (this.session !== session) {
+				return;
+			}
+			session.latestFrame = frame;
+			session.latestBytes = bytes;
 			for (const client of this.clients) {
 				writeMjpegFrame(client, bytes);
 			}
@@ -309,20 +374,16 @@ export class ViewportStreamMcpTools implements IToolProvider {
 	}
 
 	private async closeServer(): Promise<void> {
-		for (const client of this.clients) {
-			client.end();
-		}
 		this.clients.clear();
 
-		const server = this.server;
+		const listener = this.listener;
 		const pending = this.serverReady;
-		this.server = undefined;
+		this.listener = undefined;
 		this.serverReady = undefined;
-		this.port = null;
 		this.session = undefined;
 
-		if (server) {
-			await closeHttpServer(server);
+		if (listener) {
+			await closeHttpListener(listener);
 		} else if (pending) {
 			await pending.catch(() => undefined);
 		}
@@ -330,8 +391,8 @@ export class ViewportStreamMcpTools implements IToolProvider {
 
 	private getStatus(): Record<string, unknown> {
 		return {
-			running: this.server != null && this.session != null,
-			port: this.port,
+			running: this.listener != null && this.session != null,
+			port: this.listener?.port ?? null,
 			streamUrl: this.session?.streamUrl,
 			sessionId: this.session?.sessionId,
 			startedAt: this.session?.startedAt,
@@ -347,8 +408,13 @@ export class ViewportStreamMcpTools implements IToolProvider {
 	}
 }
 
-function closeHttpServer(server: http.Server): Promise<void> {
-	return new Promise((resolve) => server.close(() => resolve()));
+function closeHttpListener(listener: ViewportListener): Promise<void> {
+	const closed = new Promise<void>(resolve => listener.server.close(() => resolve()));
+	// Incomplete requests can keep server.close() pending after MJPEG clients disconnect.
+	for (const socket of listener.sockets) {
+		socket.destroy();
+	}
+	return closed;
 }
 
 export function buildViewportHostSessionSnapshot(options: {

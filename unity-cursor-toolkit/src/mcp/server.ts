@@ -224,11 +224,14 @@ export function createStandaloneMcpRuntime(readOnly = isMcpReadOnlyMode(), notif
 		dispose: async () => {
 			journal.dispose(); recovery.dispose();
 			for (const controller of active.values()) { controller.abort(); }
-			await viewportTools.dispose();
-			const deadline = Date.now() + 30000;
-			while (active.size > 0 && Date.now() < deadline) { await new Promise(resolve => setTimeout(resolve, 50)); }
-			notifications.clear();
-			connection.dispose();
+			try {
+				await viewportTools.dispose();
+			} finally {
+				const deadline = Date.now() + 30000;
+				while (active.size > 0 && Date.now() < deadline) { await new Promise(resolve => setTimeout(resolve, 50)); }
+				notifications.clear();
+				connection.dispose();
+			}
 		}
 	};
 }

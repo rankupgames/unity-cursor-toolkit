@@ -602,9 +602,96 @@ async function testViewportStreamMcpTools() {
 			const stop = parseToolJson(await tools.handleToolCall('viewport_stream', { action: 'stop' }));
 			assert.strictEqual(stop.success, true);
 			assert.strictEqual(stop.stopped.running, true);
+			assert.deepStrictEqual(calls.at(-1).payload.args, { action: 'stop', sessionId: start.status.sessionId });
+			const requestCount = calls.length;
+			await tools.handleToolCall('viewport_stream', { action: 'stop' });
+			assert.strictEqual(calls.length, requestCount, 'a closed stream leaves no Unity session to stop');
 		} finally {
 			await tools.dispose();
 			fs.rmSync(tmpDir, { recursive: true, force: true });
+		}
+	});
+
+	await testAsync('stopping one MCP viewport leaves another provider session running', async () => {
+		const sessions = new Set();
+		const sender = {
+			send() {},
+			request: async (_command, { args }) => {
+				if (args.action === 'start') sessions.add(args.sessionId);
+				if (args.action === 'stop') {
+					assert.ok(args.sessionId, 'a provider must never stop every Unity viewport');
+					sessions.delete(args.sessionId);
+				}
+				return { result: { success: true } };
+			}
+		};
+		const first = new ViewportStreamMcpTools(sender), second = new ViewportStreamMcpTools(sender);
+		try {
+			const one = parseToolJson(await first.handleToolCall('viewport_stream', { action: 'start' }));
+			const two = parseToolJson(await second.handleToolCall('viewport_stream', { action: 'start' }));
+			assert.notStrictEqual(one.status.sessionId, two.status.sessionId);
+			await first.handleToolCall('viewport_stream', { action: 'stop' });
+			assert.deepStrictEqual([...sessions], [two.status.sessionId]);
+			assert.strictEqual((await httpGet(two.status.streamUrl.replace('/viewport.mjpg', '/status.json'))).statusCode, 200);
+		} finally {
+			await Promise.all([first.dispose(), second.dispose()]);
+		}
+		assert.strictEqual(sessions.size, 0);
+	});
+
+	for (const reply of [null, { result: { success: false } }, { result: {} }]) {
+		await testAsync('viewport stop refuses an unconfirmed Unity result ' + JSON.stringify(reply), async () => {
+			let stopReply = reply;
+			const stoppedSessions = [];
+			const tools = new ViewportStreamMcpTools({ send() {}, request: async (_command, { args }) => {
+				if (args.action === 'start') return { result: { success: true } };
+				stoppedSessions.push(args.sessionId);
+				return stopReply;
+			} });
+			try {
+				const started = parseToolJson(await tools.handleToolCall('viewport_stream', { action: 'start' }));
+				const stopped = await tools.handleToolCall('viewport_stream', { action: 'stop' });
+				assert.strictEqual(stopped.isError, true);
+				assert.strictEqual(parseToolJson(stopped).success, false);
+				assert.strictEqual(await isPortFree(started.status.port), true);
+				assert.strictEqual((await tools.handleToolCall('viewport_stream', { action: 'stop' })).isError, true);
+				await assert.rejects(tools.dispose(), /did not confirm/);
+				stopReply = { result: { success: true } };
+				await tools.dispose();
+				assert.deepStrictEqual(stoppedSessions, Array(4).fill(started.status.sessionId));
+			} finally {
+				stopReply = { result: { success: true } };
+				await tools.dispose();
+			}
+		});
+	}
+
+	await testAsync('viewport shutdown releases an incomplete HTTP request and stops its Unity session', async () => {
+		const requests = [];
+		const tools = new ViewportStreamMcpTools({
+			send() {},
+			request: async (_command, { args }) => { requests.push(args); return { result: { success: true } }; }
+		});
+		const started = parseToolJson(await tools.handleToolCall('viewport_stream', { action: 'start' }));
+		const socket = net.createConnection(started.status.port, '127.0.0.1');
+		const close = new Promise(resolve => socket.once('close', resolve));
+		let disposing;
+		try {
+			const response = new Promise((resolve, reject) => {
+				socket.once('data', resolve);
+				socket.once('error', reject);
+			});
+			socket.write('POST /status.json HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 20\r\n\r\na');
+			assert.match(String(await response), /^HTTP\/1\.1 200/);
+			disposing = tools.dispose();
+			const disposed = await Promise.race([disposing.then(() => true), sleep(500).then(() => false)]);
+			assert.ok(disposed, 'an incomplete HTTP request must not block viewport shutdown');
+			await close;
+			assert.strictEqual(await isPortFree(started.status.port), true);
+			assert.deepStrictEqual(requests.at(-1), { action: 'stop', sessionId: started.status.sessionId });
+		} finally {
+			socket.destroy();
+			await (disposing ?? tools.dispose());
 		}
 	});
 

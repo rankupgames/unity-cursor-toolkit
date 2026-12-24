@@ -15,6 +15,21 @@ async function main() {
   toolGroupName: 'fixture', getTools: () => names.map(name => ({ name, description: name, inputSchema: { type: 'object', properties: { value: { type: 'string' } } }, _meta: { custom: 'kept' } })),
   handleToolCall: async (name, args, context) => { calls.push({ name, args, context }); return result; }
  });
+ await test('runtime disconnects even when Unity refuses viewport shutdown', async () => {
+  const runtime = createStandaloneMcpRuntime(false); let disconnected = false, stopId;
+  runtime.connection.dispose = () => { disconnected = true; };
+  runtime.connection.request = async (_command, { args }) => {
+   if (args.action === 'stop') { stopId = args.sessionId; return { result: { success: false } }; }
+   return { result: { success: true } };
+  };
+  const started = JSON.parse((await runtime.handleRequest({ id: 'viewport', method: 'tools/call', params: {
+   name: 'viewport_stream', arguments: { action: 'start' }
+  } })).content[0].text);
+  assert.equal(started.success, true);
+  await assert.rejects(runtime.dispose(), /did not confirm/);
+  assert.equal(disconnected, true);
+  assert.equal(stopId, started.status.sessionId);
+ });
  await test('router advertises canonical names and preserves schemas/content through both spellings', async () => {
   const router = new ToolRouter(), calls = [], p = provider(['read_console'], calls); router.register(p);
   const definition = router.getToolDefinitions()[0], original = p.getTools()[0];
