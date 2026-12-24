@@ -91,7 +91,7 @@ export function createRemoteShellPlan(manifest: RemoteShellManifest, options: Re
 		sshTunnel: {
 			command: 'ssh',
 			args: [
-				'-N',
+				'-N', '-o', 'ExitOnForwardFailure=yes',
 				'-L', `${localStreamPort}:127.0.0.1:${manifest.ports.stream}`,
 				'-L', `${localControlPort}:127.0.0.1:${manifest.ports.control}`,
 				manifest.sshTarget
@@ -119,9 +119,7 @@ export function createRemoteShellLinks(localStreamPort: number, localControlPort
 
 export function buildRemoteStartCommand(manifest: RemoteShellManifest): string {
 	const args = [
-		'-NoProfile',
-		'-ExecutionPolicy', 'Bypass',
-		'-File', quotePowerShell(manifest.remoteSidecarPath),
+		'&', quotePowerShell(manifest.remoteSidecarPath),
 		'-WorkspacePath', quotePowerShell(manifest.remoteWorkspacePath),
 		'-UnityPlayerPath', quotePowerShell(manifest.unityPlayerPath),
 		'-WindowTitle', quotePowerShell(manifest.windowTitle),
@@ -134,7 +132,7 @@ export function buildRemoteStartCommand(manifest: RemoteShellManifest): string {
 		'-ControlPort', String(manifest.ports.control),
 		'-FfmpegPath', quotePowerShell(manifest.ffmpegPath)
 	];
-	return `powershell.exe ${args.join(' ')}`;
+	return buildPowerShellCommand("$env:UCT_REMOTE_READY_PIPE='1'; " + args.join(' '), 'Bypass');
 }
 
 export function buildShellLaunchPlan(manifest: RemoteShellManifest, options: RemoteShellPlanOptions, links: RemoteShellLinks): CommandPlan {
@@ -145,8 +143,8 @@ export function buildShellLaunchPlan(manifest: RemoteShellManifest, options: Rem
 		'--title', manifest.windowTitle
 	];
 
-	if (options.shellAppPath && options.shellAppPath.trim().length > 0) {
-		const shellAppPath = options.shellAppPath.trim();
+	const shellAppPath = options.shellAppPath?.trim();
+	if (shellAppPath) {
 		if (shellAppPath.endsWith('.app')) {
 			return {
 				command: 'open',
@@ -172,8 +170,14 @@ function quotePowerShell(value: string): string {
 	return `'${value.replace(/'/g, "''")}'`;
 }
 
+function buildPowerShellCommand(script: string, executionPolicy?: 'Bypass'): string {
+	const policy = executionPolicy ? ' -ExecutionPolicy ' + executionPolicy : '';
+	const encoded = Buffer.from("$ErrorActionPreference='Stop'; " + script, 'utf16le').toString('base64');
+	return 'powershell.exe -NoProfile -NonInteractive' + policy + ' -EncodedCommand ' + encoded;
+}
+
 /** Sidecar identity contract version, independent of extension releases. */
-export const REMOTE_SHELL_SIDECAR_VERSION = '1.0.0';
+export const REMOTE_SHELL_SIDECAR_VERSION = '1.0.1';
 
 export function createRemoteShellDoctorPlans(manifest: RemoteShellManifest): { ssh: CommandPlan; remotepaths: CommandPlan; sidecarversion: CommandPlan; license?: CommandPlan } {
 	const encoded = (script: string): CommandPlan => ({
@@ -182,7 +186,7 @@ export function createRemoteShellDoctorPlans(manifest: RemoteShellManifest): { s
 			'-o', 'ConnectionAttempts=1', '-o', 'UpdateHostKeys=no', '-o', 'CheckHostIP=no', '-o', 'PermitLocalCommand=no',
 			'-o', 'ClearAllForwardings=yes', '-o', 'ForwardAgent=no', '-o', 'ForwardX11=no', '-o', 'Tunnel=no',
 			'-o', 'ControlMaster=no', '-o', 'ControlPath=none', '-o', 'ControlPersist=no', '-o', 'ForkAfterAuthentication=no', manifest.sshTarget,
-			'powershell.exe -NoProfile -NonInteractive -EncodedCommand ' + Buffer.from("$ErrorActionPreference='Stop'; " + script, 'utf16le').toString('base64')]
+			buildPowerShellCommand(script)]
 	});
 	const checks = [
 		"workspace=(Test-Path -LiteralPath " + quotePowerShell(manifest.remoteWorkspacePath) + " -PathType Container)",

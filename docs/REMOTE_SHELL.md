@@ -246,7 +246,15 @@ not bypass the remote PowerShell execution policy. A replacement script is
 outside this read-only guarantee. The remote sidecar need not exist locally
 when an installed shell app is selected.
 
-Set `unityEditorPath` to the installed remote Editor executable. Doctor uses
+Sidecar `1.0.1` preserves paths and window titles with spaces through the
+Windows launch and capture commands. On a version mismatch, copy
+`unity-cursor-toolkit/remote-shell/windows/unity-vdd-sidecar.ps1` to the configured remote sidecar path and rerun doctor.
+
+A manifest that omits `unityEditorPath` targets a prebuilt Player. Its `license`
+check passes and `licenseState` reports `unknown`. The remaining preflight
+checks determine the overall result.
+
+For Editor checks, set `unityEditorPath` to the installed remote Editor executable. Doctor uses
 the Unity-signed licensing client bundled with that Editor to list grants for
 the SSH account. Unity may write its usual local diagnostic log. Doctor
 discards the entitlement details. The state is `active` when the client lists
@@ -255,6 +263,12 @@ client is unavailable or the output is inconclusive. An `inactive` or `unknown`
 state fails preflight. Doctor never installs a client or changes licensing.
 Launch manifest and process-spawn failures reference the corresponding doctor
 check identifiers.
+
+Launch runs the same checks before opening tunnels or starting processes. If
+a check fails, launch reports its identifier and remediation. Exits observed
+during startup also include a doctor check identifier. Before opening the shell,
+launch waits up to 20 seconds for the forwarded status to report a running
+Player and FFmpeg with the process IDs reported by the newly launched sidecar.
 
 ### Windows proof runner
 

@@ -15,7 +15,7 @@ param(
 )
 
 if ($VersionOnly) {
-	@{ sidecarVersion = '1.0.0' } | ConvertTo-Json -Compress
+	@{ sidecarVersion = '1.0.1' } | ConvertTo-Json -Compress
 	exit 0
 }
 
@@ -110,31 +110,45 @@ $unityArgs = @(
 	"-screen-fullscreen", "1",
 	"-window-mode", "borderless"
 )
-$unityProcess = Start-Process -FilePath $UnityPlayerPath -ArgumentList $unityArgs -WorkingDirectory $WorkspacePath -PassThru
-
-Start-Sleep -Seconds 3
-
-$qualityScale = ConvertTo-MjpegQualityScale $Quality
-$ffmpegArgs = @(
-	"-hide_banner",
-	"-loglevel", "warning",
-	"-f", "gdigrab",
-	"-framerate", "$Fps",
-	"-draw_mouse", "1",
-	"-i", "title=$WindowTitle",
-	"-q:v", "$qualityScale",
-	"-f", "mpjpeg",
-	"-listen", "1",
-	"http://127.0.0.1:$StreamPort/viewport.mjpg"
-)
-$ffmpegProcess = Start-Process -FilePath $FfmpegPath -ArgumentList $ffmpegArgs -WorkingDirectory $WorkspacePath -PassThru
-
-$listener = New-Object System.Net.HttpListener
-$listener.Prefixes.Add("http://127.0.0.1:$ControlPort/")
-$listener.Start()
-$stopping = $false
-
+$unityProcess = $null
+$ffmpegProcess = $null
+$listener = $null
 try {
+	$unityProcess = Start-Process -FilePath $UnityPlayerPath -ArgumentList $unityArgs -WorkingDirectory $WorkspacePath -PassThru
+	Start-Sleep -Seconds 3
+	if ($unityProcess.HasExited) {
+		throw 'Unity Player exited before capture started.'
+	}
+
+	$qualityScale = ConvertTo-MjpegQualityScale $Quality
+	# Start-Process joins ArgumentList, so quote the title for the native parser.
+	$captureTitle = ("title=$WindowTitle" -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1'
+	$ffmpegArgs = @(
+		"-hide_banner",
+		"-loglevel", "warning",
+		"-f", "gdigrab",
+		"-framerate", "$Fps",
+		"-draw_mouse", "1",
+		"-i", ('"' + $captureTitle + '"'),
+		"-q:v", "$qualityScale",
+		"-f", "mpjpeg",
+		"-listen", "1",
+		"http://127.0.0.1:$StreamPort/viewport.mjpg"
+	)
+	$ffmpegProcess = Start-Process -FilePath $FfmpegPath -ArgumentList $ffmpegArgs -WorkingDirectory $WorkspacePath -PassThru
+
+	$listener = New-Object System.Net.HttpListener
+	$listener.Prefixes.Add("http://127.0.0.1:$ControlPort/")
+	$listener.Start()
+	if ($unityProcess.HasExited -or $ffmpegProcess.HasExited) {
+		throw 'Unity Player or FFmpeg exited during startup.'
+	}
+	if ($env:UCT_REMOTE_READY_PIPE -eq '1') {
+		[Console]::Out.WriteLine("UCT_REMOTE_READY $($unityProcess.Id) $($ffmpegProcess.Id)")
+		[Console]::Out.Flush()
+	}
+	$stopping = $false
+
 	while (-not $stopping) {
 		$context = $listener.GetContext()
 		$path = $context.Request.Url.AbsolutePath.ToLowerInvariant()
@@ -164,7 +178,9 @@ try {
 	}
 }
 finally {
-	$listener.Stop()
+	if ($listener) {
+		$listener.Close()
+	}
 	if ($ffmpegProcess -and (-not $ffmpegProcess.HasExited)) {
 		$ffmpegProcess.Kill()
 	}

@@ -33,6 +33,7 @@ function createManifest(overrides = {}) {
 	return {
 		sshTarget: 'win-vdd',
 		remoteWorkspacePath: 'C:\\remote_workspace\\game',
+		unityEditorPath: 'C:\\Unity\\Editor\\Unity.exe',
 		unityPlayerPath: 'C:\\remote_workspace\\game\\Build\\Game.exe',
 		windowTitle: 'Unity VDD Shell',
 		vddMonitor: 3,
@@ -48,12 +49,17 @@ function writeManifest(tmpDir, manifest = createManifest()) {
 	return manifestPath;
 }
 
+function decodePowerShellCommand(command) {
+	assert.match(command, / -EncodedCommand [A-Za-z0-9+/=]+$/);
+	return Buffer.from(command.split(' ').at(-1), 'base64').toString('utf16le');
+}
+
 function main() {
 	console.log('Unity Cursor Toolkit -- Remote Shell Tests\n');
 	console.log(`Using compiled output: ${outDir}`);
 
 	const { parseRemoteShellManifest, resolveManifestPath, createExampleManifest } = require(path.join(outDir, 'remote-shell', 'manifest'));
-	const { createRemoteShellPlan, buildRemoteStartCommand } = require(path.join(outDir, 'remote-shell', 'sidecarPlan'));
+	const { createRemoteShellPlan, buildRemoteStartCommand, REMOTE_SHELL_SIDECAR_VERSION } = require(path.join(outDir, 'remote-shell', 'sidecarPlan'));
 	const { buildRemoteShellInvocation, resolveRemoteShellManifestPath } = require(path.join(outDir, 'remote-shell', 'extensionCommands'));
 	const {
 		createHttpInputRouter,
@@ -131,7 +137,7 @@ function main() {
 		});
 
 		assert.deepStrictEqual(plan.sshTunnel.args, [
-			'-N',
+			'-N', '-o', 'ExitOnForwardFailure=yes',
 			'-L', '61000:127.0.0.1:50100',
 			'-L', '61001:127.0.0.1:50101',
 			'win-vdd'
@@ -140,8 +146,9 @@ function main() {
 		assert.strictEqual(plan.links.statusUrl, 'http://127.0.0.1:61001/status.json');
 		assert.strictEqual(plan.shellLaunch.command, 'open');
 		assert.ok(plan.remoteStart.args[1].includes('powershell.exe'));
-		assert.ok(plan.remoteStart.args[1].includes('-UnityPlayerPath'));
-		assert.ok(plan.remoteStart.args[1].includes('-WindowTitle'));
+		const script = decodePowerShellCommand(plan.remoteStart.args[1]);
+		assert.ok(script.includes('-UnityPlayerPath'));
+		assert.ok(script.includes('-WindowTitle'));
 		assert.strictEqual(plan.session.surface.kind, 'ide');
 		assert.strictEqual(plan.session.render.kind, 'remoteSidecar');
 		assert.strictEqual(plan.session.compute.kind, 'remoteMachine');
@@ -151,7 +158,7 @@ function main() {
 	});
 
 	test('remote start command includes Unity display and FFmpeg capture inputs', () => {
-		const command = buildRemoteStartCommand(parseRemoteShellManifest(createManifest()));
+		const command = decodePowerShellCommand(buildRemoteStartCommand(parseRemoteShellManifest(createManifest())));
 		assert.ok(command.includes('-Monitor 3'));
 		assert.ok(command.includes('-Width 1600'));
 		assert.ok(command.includes('-Height 900'));
@@ -159,6 +166,28 @@ function main() {
 		assert.ok(command.includes('-Quality 80'));
 		assert.ok(command.includes('-StreamPort 50100'));
 		assert.ok(command.includes('-ControlPort 50101'));
+	});
+
+	test('remote launch preserves path and title arguments through Windows cmd', () => {
+		if (process.platform !== 'win32') { return; }
+		const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'uct windows launch '));
+		try {
+			const sidecar = path.join(workspace, 'capture arguments.ps1');
+			const player = path.join(workspace, 'test game.exe');
+			const ffmpeg = path.join(workspace, 'ffmpeg tools', 'ffmpeg.exe');
+			const title = "QA Director's game 100%";
+			fs.writeFileSync(sidecar,
+				'param($WorkspacePath,$UnityPlayerPath,$WindowTitle,$Monitor,$Width,$Height,$Fps,$Quality,$StreamPort,$ControlPort,$FfmpegPath)\n'
+				+ '@{ workspace=$WorkspacePath; player=$UnityPlayerPath; title=$WindowTitle; ffmpeg=$FfmpegPath } | ConvertTo-Json -Compress');
+			const command = buildRemoteStartCommand(parseRemoteShellManifest(createManifest({
+				remoteWorkspacePath: workspace, remoteSidecarPath: sidecar, unityPlayerPath: player, windowTitle: title, ffmpegPath: ffmpeg
+			})));
+			const result = spawnSync('cmd.exe', ['/d', '/s', '/c', command], {
+				encoding: 'utf8', windowsHide: true, windowsVerbatimArguments: true, timeout: 5_000
+			});
+			assert.strictEqual(result.status, 0, result.stderr);
+			assert.deepStrictEqual(JSON.parse(result.stdout), { workspace, player, title, ffmpeg });
+		} finally { fs.rmSync(workspace, { recursive: true, force: true }); }
 	});
 
 	console.log('\n-- remote-shell/sidecarCli.ts --');
@@ -217,8 +246,10 @@ function main() {
 		return JSON.parse(result.stdout);
 	}
 	const reachableReply = { data: { reachable: true, host: 'private-host', key: 'PRIVATE_KEY' } };
-	const pathsReply = { data: { workspace: true, player: true, sidecar: true, ffmpeg: true } };
-	const versionReply = { data: { sidecarVersion: '1.0.0', user: 'private-user' } };
+	const playerPathsReply = { data: { workspace: true, player: true, sidecar: true, ffmpeg: true } };
+	const pathsReply = { data: { ...playerPathsReply.data, editor: true } };
+	const versionReply = { data: { sidecarVersion: REMOTE_SHELL_SIDECAR_VERSION, user: 'private-user' } };
+	const unknownLicenseReply = { data: { licenseState: 'unknown' } };
 	function assertDoctorReport(response, licenseState = 'unknown', success = false) {
 		assert.strictEqual(response.code, success ? 0 : 1);
 		assert.strictEqual(response.stderr, '');
@@ -246,7 +277,6 @@ function main() {
 				[{ data: { licenseState: 'inactive' } }, 'inactive'],
 				[{ data: { licenseState: 'unknown' } }, 'unknown'],
 				[{ data: { licenseState: 'active PRIVATE_KEY' } }, 'unknown'],
-				[{ error: { killed: true }, data: { licenseState: 'active' }, stderr: 'private-user' }, 'unknown'],
 				[{ stdout: 'PRIVATE_KEY' }, 'unknown']
 			]) {
 				const response = invokeDoctor(tmpDir, [reachableReply, remotePaths, versionReply, reply]);
@@ -260,26 +290,68 @@ function main() {
 			assert.deepStrictEqual(missingEditor.calls, ['ssh', 'remotepaths']);
 		} finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
 	});
+	test('doctor can pass for a prebuilt Player without verifying an Editor seat', () => {
+		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-doctor-'));
+		try {
+			writeManifest(tmpDir, createManifest({ unityEditorPath: undefined }));
+			const response = invokeDoctor(tmpDir, [reachableReply, playerPathsReply, versionReply]);
+			assert.strictEqual(response.code, 0);
+			assert.strictEqual(response.stderr, '');
+			const report = JSON.parse(response.stdout);
+			assert.strictEqual(report.success, true);
+			assert.strictEqual(report.licenseState, 'unknown');
+			assert.strictEqual(report.checks.find(check => check.id === 'license').state, 'pass');
+			assert.deepStrictEqual(response.calls, ['ssh', 'remotepaths', 'sidecarversion']);
+			const unreachable = invokeDoctor(tmpDir, [{ error: { code: 255 }, stderr: 'Connection refused private-host' }]);
+			assert.strictEqual(unreachable.code, 1);
+			assert.strictEqual(JSON.parse(unreachable.stdout).checks.find(check => check.id === 'ssh').code, 'ssh_refused');
+		} finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
+	});
 	test('doctor reports five passed checks while refusing an unproved license, without leaking private transport fields', () => {
 		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-doctor-'));
 		try {
 			const extensionRoot = path.join(tmpDir, 'installed-extension');
 			fs.mkdirSync(extensionRoot);
 			writeManifest(tmpDir, createManifest({ sshTarget: 'private-user@private-host', windowTitle: 'PRIVATE_KEY', remoteSidecarPath: 'C:\\tools\\sidecar.PS1' }));
-			const response = invokeDoctor(tmpDir, [reachableReply, pathsReply, versionReply], ['--extension-root', extensionRoot]);
+			const response = invokeDoctor(tmpDir, [reachableReply, pathsReply, versionReply, unknownLicenseReply], ['--extension-root', extensionRoot]);
 			const report = assertDoctorReport(response);
 			assert.deepStrictEqual(report.checks.slice(0, 5).map(check => check.state), ['pass', 'pass', 'pass', 'pass', 'pass']);
-			assert.strictEqual(report.sidecarVersion, '1.0.0');
-			assert.deepStrictEqual(response.calls, ['ssh', 'remotepaths', 'sidecarversion']);
+			assert.strictEqual(report.sidecarVersion, REMOTE_SHELL_SIDECAR_VERSION);
+			assert.deepStrictEqual(response.calls, ['ssh', 'remotepaths', 'sidecarversion', 'license']);
 			for (const privateValue of ['private-host', 'private-user', 'PRIVATE_KEY', tmpDir]) { assert(!response.stdout.includes(privateValue)); }
 			assert(!fs.existsSync(path.join(tmpDir, '.unity-vdd-shell')), 'doctor must not persist launch state');
+		} finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
+	});
+	test('doctor reports only verified active and inactive Editor license states', () => {
+		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-doctor-'));
+		try {
+			writeManifest(tmpDir);
+			for (const [reply, state, code, exit] of [
+				[{ data: { licenseState: 'active', credentials: 'PRIVATE_KEY' } }, 'active', 'ok', 0],
+				[{ data: { licenseState: 'inactive', user: 'private-user' } }, 'inactive', 'license_inactive', 1],
+				[{ data: { licenseState: 'private-user@private-host' } }, 'unknown', 'license_probe_unavailable', 1],
+				[{ error: { code: 1 }, data: { licenseState: 'active' } }, 'unknown', 'license_probe_unavailable', 1],
+				[{ error: { killed: true }, data: { licenseState: 'active' }, stderr: 'private-user' }, 'unknown', 'ssh_timed_out', 1],
+				[{ error: { code: 255 }, stderr: 'Permission denied PRIVATE_KEY' }, 'unknown', 'ssh_auth_failed', 1]
+			]) {
+				const response = invokeDoctor(tmpDir, [reachableReply, pathsReply, versionReply, reply]);
+				assert.strictEqual(response.code, exit);
+				assert.strictEqual(response.stderr, '');
+				const report = JSON.parse(response.stdout);
+				assert.strictEqual(report.success, exit === 0);
+				assert.strictEqual(report.licenseState, state);
+				const check = report.checks.find(check => check.id === 'license');
+				assert.strictEqual(check.code, code);
+				assert.strictEqual(check.state, exit === 0 ? 'pass' : 'fail');
+				assert.doesNotMatch(response.stdout, /private-user|private-host|PRIVATE_KEY/);
+			}
 		} finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
 	});
 	test('doctor human output retains stable identifiers and explicit unknown license remediation', () => {
 		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-doctor-'));
 		try {
 			writeManifest(tmpDir);
-			const response = invokeDoctor(tmpDir, [reachableReply, pathsReply, versionReply], ['--format', 'human', '--shell-app', '  ' + process.execPath + '  ']);
+			const response = invokeDoctor(tmpDir, [reachableReply, pathsReply, versionReply, unknownLicenseReply], ['--format', 'human', '--shell-app', '  ' + process.execPath + '  ']);
 			assert.strictEqual(response.code, 1);
 			assert.strictEqual(response.stderr, '');
 			for (const id of ['manifest', 'localpaths', 'ssh', 'remotepaths', 'sidecarversion']) { assert(response.stdout.includes(id + ': PASS [ok]')); }
@@ -374,17 +446,42 @@ function main() {
 		try {
 			writeManifest(tmpDir);
 			for (const [reply, expectedCode, expectedVersion] of [
-				[{ data: { sidecarVersion: '2.0.0' } }, 'sidecar_version_mismatch', '2.0.0'],
+				[{ data: { sidecarVersion: '1.0.0' } }, 'sidecar_version_mismatch', '1.0.0'],
 				[{ data: { sidecarVersion: 'private-user@private-host PRIVATE_KEY' } }, 'sidecar_version_unavailable', null],
 				[{ data: { sidecarVersion: 1 } }, 'sidecar_version_unavailable', null],
 				[{ stdout: 'PRIVATE_KEY' }, 'sidecar_version_unavailable', null],
 				[{ error: { code: 1 }, data: versionReply.data }, 'sidecar_version_unavailable', null]
 			]) {
-				const response = invokeDoctor(tmpDir, [reachableReply, pathsReply, reply]);
+				const response = invokeDoctor(tmpDir, [reachableReply, pathsReply, reply, unknownLicenseReply]);
 				const report = assertDoctorReport(response);
 				assert.strictEqual(report.checks[4].code, expectedCode);
 				assert.strictEqual(report.sidecarVersion, expectedVersion);
 				assert(!response.stdout.includes('PRIVATE_KEY'));
+			}
+		} finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
+	});
+	test('doctor reports SSH failures from later probes with the affected check and redacted remediation', () => {
+		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-doctor-'));
+		try {
+			writeManifest(tmpDir);
+			for (const [preceding, index, calls] of [
+				[[reachableReply], 3, ['ssh', 'remotepaths']],
+				[[reachableReply, pathsReply], 4, ['ssh', 'remotepaths', 'sidecarversion']]
+			]) {
+				for (const [reply, expected] of [
+					[{ error: { code: 255 }, stderr: 'Connection timed out during banner exchange\r\nConnection to private-host port 22 timed out\r\n' }, 'ssh_timed_out'],
+					[{ error: { code: 255 }, stderr: 'private-user@private-host: Permission denied PRIVATE_KEY' }, 'ssh_auth_failed'],
+					[{ error: { code: 'ENOENT' } }, 'ssh_unavailable'],
+					[{ error: { killed: true } }, 'ssh_timed_out']
+				]) {
+					const response = invokeDoctor(tmpDir, [...preceding, reply]);
+					const check = assertDoctorReport(response).checks[index];
+					assert.strictEqual(check.code, expected);
+					assert.strictEqual(check.state, 'fail');
+					assert.match(check.remediation, /SSH/);
+					assert.deepStrictEqual(response.calls, calls);
+					assert.doesNotMatch(response.stdout, /private-user|private-host|PRIVATE_KEY/);
+				}
 			}
 		} finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
 	});
@@ -397,12 +494,117 @@ function main() {
 			assert.deepStrictEqual(response.calls, []);
 		} finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
 	});
+	test('launch rejects failed doctor checks before starting the tunnel or shell', () => {
+		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-launch-doctor-'));
+		try {
+			writeManifest(tmpDir, createManifest({ sshTarget: 'private-user@private-host' }));
+			for (const [check, replies, args = []] of [
+				['localpaths', [], ['--shell-app', path.join(tmpDir, 'private-app')]],
+				['ssh', [{ error: { code: 255 }, stderr: 'private-host: Permission denied PRIVATE_KEY' }]],
+				['remotepaths', [reachableReply, { data: { ...pathsReply.data, player: false } }]],
+				['sidecarversion', [reachableReply, pathsReply, { data: { sidecarVersion: '2.0.0' } }, unknownLicenseReply]],
+				['license', [reachableReply, pathsReply, versionReply, { data: { licenseState: 'inactive' } }]],
+				['license', [reachableReply, pathsReply, versionReply, unknownLicenseReply]]
+			]) {
+				const response = invokeDoctor(tmpDir, replies, args, 'launch');
+				assert.strictEqual(response.code, 1);
+				assert.strictEqual(response.stdout, '');
+				assert(response.stderr.startsWith('[doctor:' + check + '] '));
+				assert.doesNotMatch(response.stderr, /private-user|private-host|PRIVATE_KEY|private-app/);
+				assert(!fs.existsSync(path.join(tmpDir, '.unity-vdd-shell')));
+			}
+		} finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
+	});
+	test('launch waits for matching sidecar readiness and rolls back only its children on failure', () => {
+		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-launch-doctor-'));
+		try {
+			const manifestPath = writeManifest(tmpDir, createManifest({ sshTarget: 'private-user@private-host' }));
+			const stateDir = path.join(tmpDir, '.unity-vdd-shell');
+			const statePath = path.join(stateDir, 'session.json');
+			for (const [failedPhase, check] of [[0, 'ssh'], [1, 'remotepaths'], [2, 'localpaths'], [3, 'localpaths'],
+				[4, 'ssh'], [5, 'remotepaths'], [7, 'remotepaths'], [8, 'remotepaths'], [9, 'remotepaths'], [10, 'remotepaths'], [6, undefined]]) {
+				if (failedPhase === 3) {
+					fs.mkdirSync(stateDir);
+					fs.writeFileSync(statePath, '{"existing":true}');
+				}
+				const script = `
+					const cp = require('child_process'), { EventEmitter } = require('events'), { PassThrough } = require('stream');
+					const http = require('http'), requestTimeout = AbortSignal.timeout.bind(AbortSignal);
+					AbortSignal.timeout = () => requestTimeout(300);
+					http.request = (_url, options, callback) => {
+						const request = new EventEmitter();
+						request.end = () => process.nextTick(() => {
+							const response = new PassThrough();
+							response.statusCode = ${failedPhase} === 10 ? 503 : 200;
+							callback(response);
+							response.end(JSON.stringify({ success: true, unityRunning: true, ffmpegRunning: ${failedPhase} !== 9,
+								unityPid: ${failedPhase} === 8 ? 999 : 200, ffmpegPid: 201 }));
+						});
+						return request;
+					};
+					if (${failedPhase} === 3) require('fs').promises.rename = async () => { throw new Error('private-user@private-host PRIVATE_KEY'); };
+					const replies = ${JSON.stringify([reachableReply.data, pathsReply.data, versionReply.data, { licenseState: 'active' }])};
+					cp.execFile = (command, args, options, callback) => callback(null, JSON.stringify(replies.shift()), '');
+					const started = [], children = [], killed = [];
+					cp.spawn = () => {
+						const phase = started.length, child = new EventEmitter();
+						started.push(phase);
+						children.push(child);
+						child.pid = phase + 10;
+						if (phase === 1) child.stdout = new PassThrough();
+						child.unref = () => {};
+						child.kill = () => { killed.push(phase); return true; };
+						process.nextTick(() => {
+							if (phase === 2 && (${failedPhase} === 4 || ${failedPhase} === 5)) {
+								children[1].exitCode = ${failedPhase} === 4 ? 255 : 1;
+								children[1].emit('exit', children[1].exitCode, null);
+							}
+							if (phase === ${failedPhase}) child.emit('error', new Error('private-user@private-host PRIVATE_KEY'));
+							else {
+								child.emit('spawn');
+								if (phase === 1 && ${failedPhase} !== 7) {
+									child.stdout.write('UCT_REMOTE_');
+									child.stdout.write('READY 200 201\\r\\n');
+								}
+							}
+						});
+						return child;
+					};
+					const { runCli } = require(${JSON.stringify(path.join(outDir, 'remote-shell', 'sidecarCli.js'))});
+					let stdout = '', stderr = '';
+					runCli(process.argv.slice(1), { stdout: { write: text => stdout += text }, stderr: { write: text => stderr += text } })
+						.then(code => process.stdout.write(JSON.stringify({ code, stdout, stderr, started, killed })));`;
+				const result = spawnSync(process.execPath, ['-e', script, 'launch', '--manifest', manifestPath, '--workspace-root', tmpDir,
+					'--shell-app', process.execPath], { encoding: 'utf8', timeout: 5000 });
+				assert.strictEqual(result.status, 0, result.stderr);
+				const observed = JSON.parse(result.stdout);
+				if (check == null) {
+					assert.strictEqual(observed.code, 0);
+					assert.deepStrictEqual(observed.started, [0, 1, 2]);
+					assert.deepStrictEqual(observed.killed, []);
+					assert.deepStrictEqual(JSON.parse(fs.readFileSync(statePath, 'utf8')).pids, { sshTunnel: 10, remoteStart: 11, shell: 12 });
+					continue;
+				}
+				assert.strictEqual(observed.code, 1);
+				assert(observed.stderr.includes('[doctor:' + check + ']'));
+				assert.strictEqual(observed.stdout, '');
+				assert.doesNotMatch(observed.stderr + result.stderr, /private-user|private-host|PRIVATE_KEY/);
+				assert.deepStrictEqual(observed.started, [0, 1, 2].slice(0, failedPhase >= 7 ? 2 : failedPhase + 1));
+				assert.deepStrictEqual(observed.killed, failedPhase >= 7 ? [1, 0] : failedPhase >= 4 ? [2, 0] : [0, 1, 2].slice(0, failedPhase).reverse());
+				if (failedPhase >= 3) {
+					assert.strictEqual(fs.readFileSync(statePath, 'utf8'), '{"existing":true}');
+					assert.deepStrictEqual(fs.readdirSync(stateDir), ['session.json']);
+				} else {
+					assert(!fs.existsSync(statePath));
+				}
+			}
+		} finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
+	});
 	test('sidecar VersionOnly exits before path creation, native UI APIs, and process startup', () => {
 		if (process.platform !== 'win32') {
 			process.stdout.write('    Windows PowerShell execution unavailable on this platform\n');
 			return;
 		}
-		const { REMOTE_SHELL_SIDECAR_VERSION } = require(path.join(outDir, 'remote-shell', 'sidecarPlan'));
 		const sidecar = path.join(repoRoot, 'unity-cursor-toolkit', 'remote-shell', 'windows', 'unity-vdd-sidecar.ps1');
 		const script = "function Start-Process { throw 'Unexpected process startup' }; function Add-Type { throw 'Unexpected UI startup' }; "
 			+ "function New-Item { throw 'Unexpected path creation' }; & '" + sidecar.replace(/'/g, "''") + "' -VersionOnly";
@@ -410,6 +612,92 @@ function main() {
 			{ encoding: 'utf8', timeout: 5_000, windowsHide: true });
 		assert.strictEqual(result.status, 0, result.stderr);
 		assert.deepStrictEqual(JSON.parse(result.stdout), { sidecarVersion: REMOTE_SHELL_SIDECAR_VERSION });
+	});
+	test('Windows sidecar signals readiness after listener startup and cleans up on failure', () => {
+		if (process.platform !== 'win32') { return; }
+		const quote = value => "'" + value.replace(/'/g, "''") + "'";
+		const sidecar = path.join(repoRoot, 'unity-cursor-toolkit', 'remote-shell', 'windows', 'unity-vdd-sidecar.ps1');
+		for (const [failure, expected] of [['capture', ['player-close']], ['listener', ['capture-kill', 'player-close']],
+			['capture-exited', ['listener-close', 'player-close']], ['ready', ['listener-close', 'capture-kill', 'player-close']]]) {
+			const script = [
+				'$global:ownedCleanup = @()',
+				"$env:UCT_REMOTE_READY_PIPE = '1'",
+				'$failure = ' + quote(failure),
+				'function Add-Type {}',
+				'function Start-Sleep {}',
+				'function New-Object {',
+				'    if ($failure -eq "listener") { throw "fixture-listener" }',
+				'    $listener = [pscustomobject]@{Prefixes=[System.Collections.Generic.List[string]]::new()}',
+				'    $listener | Add-Member -MemberType ScriptMethod -Name Start -Value {}',
+				'    $listener | Add-Member -MemberType ScriptMethod -Name GetContext -Value { throw "fixture-ready" }',
+				'    $listener | Add-Member -MemberType ScriptMethod -Name Close -Value { $global:ownedCleanup += "listener-close" }',
+				'    $listener',
+				'}',
+				'function Start-Process {',
+				'    param($FilePath, $ArgumentList, $WorkingDirectory, [switch]$PassThru)',
+				'    $child = [pscustomobject]@{HasExited=$false; Id=200}',
+				'    if ($FilePath -eq "fixture-ffmpeg") {',
+				'        if ($failure -eq "capture") { throw "fixture-capture" }',
+				'        $child.Id = 201',
+				'        $child.HasExited = $failure -eq "capture-exited"',
+				'        Add-Member -InputObject $child -MemberType ScriptMethod -Name Kill -Value { $global:ownedCleanup += "capture-kill" }',
+				'    } else {',
+				'        Add-Member -InputObject $child -MemberType ScriptMethod -Name CloseMainWindow -Value {',
+				'            $global:ownedCleanup += "player-close"; $this.HasExited = $true',
+				'        }',
+				'    }',
+				'    $child',
+				'}',
+				'try { & ' + quote(sidecar) + ' -WorkspacePath ' + quote(repoRoot) + ' -UnityPlayerPath ' + quote(process.execPath) + ' -FfmpegPath fixture-ffmpeg }',
+				'catch {',
+				'    $expected = if ($failure -eq "capture-exited") { "Unity Player or FFmpeg exited during startup." } else { "fixture-$failure" }',
+				'    if (-not $_.Exception.Message.Contains($expected)) { throw }',
+				'}',
+				'ConvertTo-Json -InputObject @($global:ownedCleanup) -Compress'
+			].join('\n');
+			const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
+				{ encoding: 'utf8', timeout: 5_000, windowsHide: true });
+			assert.strictEqual(result.status, 0, result.stderr);
+			const lines = result.stdout.trim().split(/\r?\n/);
+			assert.deepStrictEqual(JSON.parse(lines.pop()), expected);
+			assert.deepStrictEqual(lines, failure === 'ready' ? ['UCT_REMOTE_READY 200 201'] : []);
+		}
+	});
+
+	test('Windows sidecar sends the complete window title as one FFmpeg argument', () => {
+		if (process.platform !== 'win32') { return; }
+		const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'uct ffmpeg arguments '));
+		try {
+			const sidecar = path.join(repoRoot, 'unity-cursor-toolkit', 'remote-shell', 'windows', 'unity-vdd-sidecar.ps1');
+			const argv = path.join(workspace, 'read arguments.cjs'), output = path.join(workspace, 'argv.json');
+			const title = 'Play Test "Main"\\';
+			fs.writeFileSync(argv, 'console.log(JSON.stringify(process.argv.slice(2)));');
+			const script = [
+				"$ProgressPreference = 'SilentlyContinue'",
+				'function Add-Type {}',
+				'function Start-Sleep {}',
+				'function Start-Process {',
+				'    param($FilePath, $ArgumentList, $WorkingDirectory, [switch]$PassThru)',
+				'    if ($FilePath -eq "fixture-ffmpeg") {',
+				"        $command = @(('\"' + $env:UCT_ARGV_SCRIPT + '\"')) + $ArgumentList",
+				'        Microsoft.PowerShell.Management\\Start-Process -FilePath $env:UCT_ARGV_NODE -ArgumentList $command -NoNewWindow -Wait -RedirectStandardOutput $env:UCT_ARGV_OUTPUT',
+				'        throw "capture-verified"',
+				'    }',
+				'    [pscustomobject]@{HasExited=$false} | Add-Member -MemberType ScriptMethod -Name CloseMainWindow -Value { $this.HasExited=$true } -PassThru',
+				'}',
+				'try { & $env:UCT_ARGV_SIDECAR -WorkspacePath $env:UCT_ARGV_WORKSPACE -UnityPlayerPath $env:UCT_ARGV_NODE -FfmpegPath fixture-ffmpeg -WindowTitle $env:UCT_ARGV_TITLE }',
+				'catch { if ($_.Exception.Message -ne "capture-verified") { throw } }',
+				'exit 0'
+			].join('\n');
+			const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
+				encoding: 'utf8', timeout: 5_000, windowsHide: true,
+				env: { ...process.env, UCT_ARGV_SCRIPT: argv, UCT_ARGV_OUTPUT: output, UCT_ARGV_NODE: process.execPath,
+					UCT_ARGV_WORKSPACE: workspace, UCT_ARGV_SIDECAR: sidecar, UCT_ARGV_TITLE: title }
+			});
+			assert.strictEqual(result.status, 0, result.stderr);
+			const args = JSON.parse(fs.readFileSync(output, 'utf8'));
+			assert.deepStrictEqual(args.slice(args.indexOf('-i') + 1, args.indexOf('-q:v')), ['title=' + title]);
+		} finally { fs.rmSync(workspace, { recursive: true, force: true }); }
 	});
 
 	console.log('\n-- remote-shell/extensionCommands.ts --');
