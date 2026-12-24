@@ -16,6 +16,7 @@ const ENV_PROJECT_PATH = 'UNITY_CURSOR_TOOLKIT_PROJECT_PATH';
 const PACKAGE_NAME = 'com.rankupgames.unity-cursor-toolkit';
 const PACKAGE_VERSION = '1.0.0';
 const MIN_UPM_VERSION = '1.0.0';
+const REGISTRY_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const OPENUPM_REGISTRY_URL = 'https://package.openupm.com';
 const OPENUPM_SCOPE = 'com.rankupgames';
 
@@ -169,12 +170,12 @@ export const injectUpmPackage = (projectPath: string): boolean => {
 	}
 };
 
-const updateUpmVersion = (projectPath: string, newVersion: string): boolean => {
+const updateUpmVersion = (projectPath: string, expectedVersion: string, newVersion: string): boolean => {
 	const manifestPath = path.join(projectPath, 'Packages', 'manifest.json');
 
 	try {
 		const manifest: UnityManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-		if (manifest.dependencies == null) {
+		if (manifest.dependencies?.[PACKAGE_NAME] !== expectedVersion) {
 			return false;
 		}
 		manifest.dependencies[PACKAGE_NAME] = newVersion;
@@ -188,7 +189,8 @@ const updateUpmVersion = (projectPath: string, newVersion: string): boolean => {
 
 export const checkAndUpdateUpmVersion = async (projectPath: string): Promise<void> => {
 	const installed = getInstalledUpmVersion(projectPath);
-	if (installed == null) {
+	// A local, tarball, or Git reference is a project pin rather than a registry version.
+	if (typeof installed !== 'string' || !REGISTRY_VERSION.test(installed)) {
 		return;
 	}
 
@@ -199,7 +201,7 @@ export const checkAndUpdateUpmVersion = async (projectPath: string): Promise<voi
 			'Skip'
 		);
 		if (result === 'Update') {
-			if (updateUpmVersion(projectPath, MIN_UPM_VERSION)) {
+			if (updateUpmVersion(projectPath, installed, MIN_UPM_VERSION)) {
 				vscode.window.showInformationMessage(`Updated Unity Cursor Toolkit to ${MIN_UPM_VERSION}. Switch to Unity to apply.`);
 			}
 		}

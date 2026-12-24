@@ -4973,6 +4973,7 @@ async function testProjectHandler() {
 		isUpmPackageInstalled,
 		getInstalledUpmVersion,
 		injectUpmPackage,
+		handleUnityProjectSetup,
 		detectLegacyScripts,
 		getCurrentProjectUri,
 		clearLinkedProjectOnExit
@@ -5076,6 +5077,48 @@ async function testProjectHandler() {
 			dependencies: { 'com.other.package': '2.0.0' }
 		}));
 		assert.strictEqual(getInstalledUpmVersion(project), null);
+	});
+
+	await testAsync('project setup preserves local and Git package pins while offering registry updates', async () => {
+		const project = path.join(tmpDir, 'PackageSource');
+		const manifest = path.join(project, 'Packages', 'manifest.json');
+		fs.mkdirSync(path.join(project, 'Assets'), { recursive: true });
+		fs.mkdirSync(path.dirname(manifest), { recursive: true });
+		const packageName = 'com.rankupgames.unity-cursor-toolkit';
+		const writeDependency = version => fs.writeFileSync(manifest, JSON.stringify({ dependencies: { [packageName]: version } }));
+		const localPackage = `file:${packageName}`;
+		const gitPackage = 'https://github.com/example/toolkit.git?path=/Packages/toolkit#test-pin';
+		const previousFolders = vscode.workspace.workspaceFolders;
+		const previousMessage = vscode.window.showInformationMessage;
+		vscode.workspace.workspaceFolders = [{ name: 'PackageSource', uri: vscode.Uri.file(project) }];
+		try {
+			for (const [version, prompted, expected, replacement] of [
+				[localPackage, false, localPackage],
+				[gitPackage, false, gitPackage],
+				['1.0.1', false, '1.0.1'],
+				['0.9.0', true, '1.0.0'],
+				['0.9.0', true, gitPackage, gitPackage]
+			]) {
+				initializeUnityProjectHandler(createMockExtensionContext(tmpDir));
+				writeDependency(version);
+				const before = fs.readFileSync(manifest, 'utf8');
+				const prompts = [];
+				vscode.window.showInformationMessage = async (_message, ...buttons) => {
+					if (!buttons.includes('Update')) return;
+					prompts.push(buttons);
+					if (replacement) writeDependency(replacement);
+					return 'Update';
+				};
+				assert.strictEqual(await handleUnityProjectSetup(), true);
+				assert.strictEqual(getLinkedProjectPath(), project);
+				assert.deepStrictEqual(prompts, prompted ? [['Update', 'Skip']] : [], version);
+				assert.strictEqual(getInstalledUpmVersion(project), expected);
+				if (!prompted) assert.strictEqual(fs.readFileSync(manifest, 'utf8'), before);
+			}
+		} finally {
+			vscode.workspace.workspaceFolders = previousFolders;
+			vscode.window.showInformationMessage = previousMessage;
+		}
 	});
 
 	await testAsync('injectUpmPackage adds scoped registry and dependency', async () => {
