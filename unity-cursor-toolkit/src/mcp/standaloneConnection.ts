@@ -193,12 +193,18 @@ export class StandaloneUnityConnection implements ICommandSender {
 					const response = parseJsonObject(line);
 					buffer = buffer.slice(newline + 1);
 					if (!receivedPong) {
-						if (response?.command !== 'pong' || projectRoot === undefined) {
-							settle(response?.command === 'pong' ? buffer : null);
+						// Unity can broadcast a console entry before its client thread handles ping.
+						if (response?.command === 'pong') {
+							if (projectRoot === undefined) {
+								settle(buffer);
+								return;
+							}
+							receivedPong = true;
+							socket.write(JSON.stringify({ command: 'mcpToolCall', toolName: 'project_info', args: {}, _requestId: PROJECT_ATTACH_REQUEST_ID }) + '\n');
+						} else if (response?.command !== 'consoleEntry') {
+							settle(null);
 							return;
 						}
-						receivedPong = true;
-						socket.write(JSON.stringify({ command: 'mcpToolCall', toolName: 'project_info', args: {}, _requestId: PROJECT_ATTACH_REQUEST_ID }) + '\n');
 					} else if (response?._requestId === PROJECT_ATTACH_REQUEST_ID) {
 						const result = typeof response.result === 'string' ? parseJsonObject(response.result) : response.result as Record<string, unknown> | undefined;
 						const matches = this.expectedEditor == null

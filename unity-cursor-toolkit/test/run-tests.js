@@ -3729,7 +3729,7 @@ async function testStandaloneMcpServer() {
 		}
 	});
 
-	await testAsync('standalone bridge requires pong and matching project before dispatch', async () => {
+	await testAsync('standalone bridge discards early console messages and requires pong and matching project', async () => {
 		const { StandaloneUnityConnection } = require(path.join(outDir, 'mcp', 'standaloneConnection'));
 		const projectPath = path.resolve('fixture', '游戏');
 		const reached = [];
@@ -3743,6 +3743,7 @@ async function testStandaloneMcpServer() {
 				for (const line of lines) {
 					const message = JSON.parse(line);
 					if (message.command === 'ping') {
+						socket.write(JSON.stringify({ command: 'consoleEntry', message: 'connection opened' }) + '\n');
 						socket.write(JSON.stringify({ command: pong }) + '\n');
 					} else if (message.toolName === 'project_info') {
 						socket.write(JSON.stringify({ command: 'mcpToolResult', _requestId: message._requestId, result: JSON.stringify({ projectPath: reportedProject }) }) + '\n');
@@ -3758,9 +3759,12 @@ async function testStandaloneMcpServer() {
 		for (const server of servers) ports.push(await listenOnLocalhost(server));
 		const connection = new StandaloneUnityConnection(ports, projectPath);
 		try {
+			const published = [];
+			connection.onMessage(message => published.push(message));
 			assert.strictEqual((await connection.request('fixtureOperation'))?.command, 'fixtureResult');
 			assert.strictEqual(connection.port, ports[2]);
 			assert.deepStrictEqual(reached, [projectPath]);
+			assert.deepStrictEqual(published, []);
 		} finally {
 			connection.dispose();
 			for (const server of servers) await closeServer(server);
