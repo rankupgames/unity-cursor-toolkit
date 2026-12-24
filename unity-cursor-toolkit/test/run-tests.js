@@ -3061,7 +3061,7 @@ function testUnityProfilerSafetySource() {
 
 	test('refresh handling avoids duplicate compilation and bounds queued message bytes', () => {
 		assert.ok(hotReloadSource.includes('private const int MAX_QUEUED_MESSAGE_CHARACTERS = 4 * 1024 * 1024;'));
-		assert.ok(hotReloadSource.includes('EnqueueMessage(line);'));
+		assert.ok(hotReloadSource.includes('EnqueueMessage(line, client);'));
 		const syncStart = validationSource.indexOf('internal static string SyncAndRequestCompile');
 		const syncEnd = validationSource.indexOf('private static void TrackRefreshCompilation', syncStart);
 		const syncSource = validationSource.slice(syncStart, syncEnd);

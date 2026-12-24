@@ -10,6 +10,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Net.Sockets;
 using System.Reflection;
 using UnityEditor;
 using UnityEngine;
@@ -72,11 +73,16 @@ namespace UnityCursorToolkit.MCP
 
 		public string HandleCommand(string argsJson)
 		{
+			return HandleCommand(argsJson, null);
+		}
+
+		internal string HandleCommand(string argsJson, TcpClient client)
+		{
 			Args args = ParseArgs(argsJson);
 			switch (args.action ?? "status")
 			{
 				case "start":
-					return Start(args);
+					return Start(args, client);
 				case "stop":
 					return Stop(args);
 				case "status":
@@ -88,14 +94,16 @@ namespace UnityCursorToolkit.MCP
 			}
 		}
 
-		private static string Start(Args args)
+		private static string Start(Args args, TcpClient client)
 		{
+			if (client != null && !HotReloadHandler.IsClientConnected(client)) return Error("Viewport connection closed.");
 			string sessionId = string.IsNullOrEmpty(args.sessionId) ? "viewport_" + DateTime.UtcNow.Ticks : args.sessionId;
 			string view = NormalizeView(args);
 			StopMatching(sessionId, view);
 
 			StreamSession session = new StreamSession
 			{
+				client = client,
 				sessionId = sessionId,
 				view = view,
 				host = string.IsNullOrEmpty(args.host) ? "editor" : args.host,
@@ -119,13 +127,17 @@ namespace UnityCursorToolkit.MCP
 		private static string Stop(Args args)
 		{
 			int stopped = StopMatching(args.sessionId, NormalizeView(args, false));
+			StopTickIfIdle();
+			return "{\"success\":true,\"running\":" + Bool(sessions.Count > 0) + ",\"stopped\":" + stopped + ",\"runningSessions\":" + sessions.Count + "}";
+		}
+
+		private static void StopTickIfIdle()
+		{
 			if (sessions.Count == 0)
 			{
 				EditorApplication.update -= Tick;
 				running = false;
 			}
-
-			return "{\"success\":true,\"running\":" + Bool(sessions.Count > 0) + ",\"stopped\":" + stopped + ",\"runningSessions\":" + sessions.Count + "}";
 		}
 
 		private static string Status(Args args)
@@ -182,6 +194,11 @@ namespace UnityCursorToolkit.MCP
 			List<StreamSession> activeSessions = new List<StreamSession>(sessions.Values);
 			foreach (StreamSession session in activeSessions)
 			{
+				if (session.client != null && !HotReloadHandler.IsClientConnected(session.client))
+				{
+					sessions.Remove(session.sessionId);
+					continue;
+				}
 				if (now < session.nextFrameTime)
 				{
 					continue;
@@ -190,6 +207,7 @@ namespace UnityCursorToolkit.MCP
 				session.nextFrameTime = now + (1.0 / Math.Max(1, session.fps));
 				CaptureFrame(session);
 			}
+			StopTickIfIdle();
 		}
 
 		private static void CaptureFrame(StreamSession session)
@@ -779,6 +797,7 @@ namespace UnityCursorToolkit.MCP
 
 		private sealed class StreamSession
 		{
+			public TcpClient client;
 			public string sessionId;
 			public string view;
 			public string host;

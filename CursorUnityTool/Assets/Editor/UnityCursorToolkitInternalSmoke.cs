@@ -202,6 +202,7 @@ namespace UnityCursorToolkit.InternalSmoke
 				WaitForBridgeServer();
 				if (!(bool)initialized.GetValue(null))
 					throw new InvalidOperationException("The bridge did not restart after a preserved-state reload.");
+				ValidateViewportDisconnect();
 
 				UnityCursorToolkit.HotReloadHandler.Stop();
 				before.Invoke(null, null);
@@ -225,6 +226,30 @@ namespace UnityCursorToolkit.InternalSmoke
 				else EditorPrefs.DeleteKey(lastPortKey);
 				SessionState.SetBool(runningKey, previousRunning);
 			}
+		}
+
+		private static void ValidateViewportDisconnect()
+		{
+			const string tool = "UnityCursorToolkit.MCP.ViewportStreamTool, UnityCursorToolkit.Editor";
+			const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Static;
+			MethodInfo update = typeof(UnityCursorToolkit.HotReloadHandler).GetMethod("OnEditorUpdate", flags);
+			MethodInfo tick = Type.GetType(tool, true).GetMethod("Tick", flags);
+			using (var client = new System.Net.Sockets.TcpClient())
+			{
+				client.Connect(System.Net.IPAddress.Loopback, UnityCursorToolkit.HotReloadHandler.GetCurrentPort());
+				byte[] start = Encoding.UTF8.GetBytes("{\"command\":\"mcpToolCall\",\"toolName\":\"viewport_stream\",\"args\":{\"action\":\"start\",\"sessionId\":\"disconnect_smoke\",\"view\":\"scene\"}}\n");
+				client.GetStream().Write(start, 0, start.Length);
+				if (!System.Threading.SpinWait.SpinUntil(() =>
+				{
+					update.Invoke(null, null);
+					return CallMcpTool(tool, "{\"action\":\"status\"}").Contains("disconnect_smoke");
+				}, 5000)) throw new InvalidOperationException("The bridge did not start the owned viewport.");
+			}
+			if (!System.Threading.SpinWait.SpinUntil(() => UnityCursorToolkit.HotReloadHandler.GetConnectedClientCount() == 0, 5000))
+				throw new InvalidOperationException("The bridge retained a disconnected client.");
+			tick.Invoke(null, null);
+			AssertContains(CallMcpTool(tool, "{\"action\":\"status\"}"), "\"runningSessions\":0");
+			Debug.Log("Viewport disconnect cleanup verified.");
 		}
 
 		private static void WaitForBridgeServer()

@@ -46,7 +46,7 @@ public partial class HotReloadHandler : EditorWindow
     private static bool shouldRequestRefresh = false;
     private static int currentPort = 55500; // Current port being used
     private static int lastSuccessfulPort = 55500; // Last port that successfully connected
-    private static readonly Queue<string> messageQueue = new Queue<string>();
+    private static readonly Queue<(string Message, TcpClient Client)> messageQueue = new Queue<(string, TcpClient)>();
     private static int queuedMessageCharacters = 0;
     private static bool messageQueueOverflowed = false;
     private static bool messageQueueOverflowWarningLogged = false;
@@ -574,7 +574,7 @@ public partial class HotReloadHandler : EditorWindow
         // Bound work per update so a client flood cannot monopolize Unity's main thread.
         for (int index = 0; index < MAX_MESSAGES_PER_UPDATE; index++)
         {
-            string message;
+            (string Message, TcpClient Client) pending;
             lock (messageQueue)
             {
                 if (messageQueue.Count == 0)
@@ -582,11 +582,11 @@ public partial class HotReloadHandler : EditorWindow
                     break;
                 }
 
-                message = messageQueue.Dequeue();
-                queuedMessageCharacters -= message.Length;
+                pending = messageQueue.Dequeue();
+                queuedMessageCharacters -= pending.Message.Length;
             }
 
-            ProcessMessage(message);
+            ProcessMessage(pending.Message, pending.Client);
         }
 
         for (int index = 0; index < MAX_MAIN_THREAD_ACTIONS_PER_UPDATE; index++)
@@ -869,7 +869,8 @@ public partial class HotReloadHandler : EditorWindow
 
             while (!stopRequested && client.Connected && isServerRunning)
             {
-                if (stream.DataAvailable)
+                // A readable socket also reports EOF, even when there are no bytes available.
+                if (client.Client.Poll(0, SelectMode.SelectRead))
                 {
                     int bytesRead = stream.Read(buffer, 0, buffer.Length);
                     if (bytesRead > 0)
@@ -900,7 +901,7 @@ public partial class HotReloadHandler : EditorWindow
                                     continue;
                                 }
 
-                                EnqueueMessage(line);
+                                EnqueueMessage(line, client);
                             }
                         }
 
@@ -988,7 +989,7 @@ public partial class HotReloadHandler : EditorWindow
     /// Processes messages received from the TCP client.
     /// Routes to IL patching, MCP tool dispatch, debug port, and refresh.
     /// </summary>
-    private static void ProcessMessage(string message)
+    private static void ProcessMessage(string message, TcpClient client)
     {
         try
         {
@@ -1014,7 +1015,7 @@ public partial class HotReloadHandler : EditorWindow
                         UnityCursorToolkit.Debugging.DebugBridge.BroadcastDebugPort();
                         break;
                     case "mcpToolCall":
-                        RouteMcpToolCall(message);
+                        RouteMcpToolCall(message, client);
                         break;
                     default:
                         if (showDebugLogs)
@@ -1040,7 +1041,7 @@ public partial class HotReloadHandler : EditorWindow
     /// Routes an mcpToolCall message to MCPBridge for dispatch.
     /// Extracts toolName and args from the JSON payload.
     /// </summary>
-    private static void RouteMcpToolCall(string message)
+    private static void RouteMcpToolCall(string message, TcpClient client)
     {
         string toolName = ExtractJsonStringValue(message, "toolName");
         if (string.IsNullOrEmpty(toolName))
@@ -1055,7 +1056,7 @@ public partial class HotReloadHandler : EditorWindow
         {
             Debug.Log($"(HotReloadHandler - RouteMcpToolCall) Routing tool: {toolName}");
         }
-        UnityCursorToolkit.MCP.MCPBridge.HandleToolCall(toolName, argsJson ?? "{}", requestId);
+        UnityCursorToolkit.MCP.MCPBridge.HandleToolCall(toolName, argsJson ?? "{}", requestId, client);
     }
 
     /// <summary>
@@ -1303,7 +1304,7 @@ public partial class HotReloadHandler : EditorWindow
     /// <summary>
     /// Queues a bounded client message while enforcing both item and total character limits.
     /// </summary>
-    private static void EnqueueMessage(string message)
+    private static void EnqueueMessage(string message, TcpClient client)
     {
         lock (messageQueue)
         {
@@ -1316,8 +1317,7 @@ public partial class HotReloadHandler : EditorWindow
 
             while (messageQueue.Count > 0 && (messageQueue.Count >= MAX_QUEUED_MESSAGES || queuedMessageCharacters + message.Length > MAX_QUEUED_MESSAGE_CHARACTERS))
             {
-                string removedMessage = messageQueue.Dequeue();
-                queuedMessageCharacters -= removedMessage.Length;
+                queuedMessageCharacters -= messageQueue.Dequeue().Message.Length;
                 messageQueueOverflowed = true;
             }
 
@@ -1327,7 +1327,7 @@ public partial class HotReloadHandler : EditorWindow
                 return;
             }
 
-            messageQueue.Enqueue(message);
+            messageQueue.Enqueue((message, client));
             queuedMessageCharacters += message.Length;
         }
     }
@@ -1388,6 +1388,11 @@ public partial class HotReloadHandler : EditorWindow
     public static bool IsServerRunning()
     {
         return isServerRunning;
+    }
+
+    internal static bool IsClientConnected(TcpClient client)
+    {
+        lock (clientListLock) { return connectedClients.Contains(client); }
     }
 
     /// <summary>

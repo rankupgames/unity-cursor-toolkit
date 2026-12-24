@@ -12,6 +12,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Text;
 using UnityEngine;
@@ -136,6 +137,11 @@ namespace UnityCursorToolkit.MCP
 		/// <param name="argsJson">JSON arguments for the tool.</param>
 		public static void HandleToolCall(string toolName, string argsJson, string requestId = null)
 		{
+			HandleToolCall(toolName, argsJson, requestId, null);
+		}
+
+		internal static void HandleToolCall(string toolName, string argsJson, string requestId, TcpClient client)
+		{
 			string result = null;
 			try
 			{
@@ -150,7 +156,8 @@ namespace UnityCursorToolkit.MCP
 				}
 				else
 				{
-					result = handler.HandleCommand(argsJson ?? "{}");
+					string args = argsJson ?? "{}";
+					result = handler is ViewportStreamTool viewport ? viewport.HandleCommand(args, client) : handler.HandleCommand(args);
 					if (result != null) result = CompactTransportJson(result);
 				}
 			}
