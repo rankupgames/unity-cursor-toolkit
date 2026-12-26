@@ -101,17 +101,13 @@ jobs:
       - name: Check sample package sync
         run: npm run sync:package -- --check
 
-      - name: Package VS Code Marketplace VSIX
+      - name: Package the extension for VS Code Marketplace and OpenVSX
         run: |
           VERSION="${{ needs.check-changes.outputs.build_version }}"
-          mkdir -p dist/vscode
-          npx vsce package --no-dependencies --out "dist/vscode/unity-cursor-toolkit-vscode-${VERSION}.vsix"
-
-      - name: Package OpenVSX VSIX
-        run: |
-          VERSION="${{ needs.check-changes.outputs.build_version }}"
-          mkdir -p dist/openvsx
-          npx vsce package --no-dependencies --out "dist/openvsx/unity-cursor-toolkit-openvsx-${VERSION}.vsix"
+          mkdir -p dist/vscode dist/openvsx
+          vsix="dist/vscode/unity-cursor-toolkit-vscode-${VERSION}.vsix"
+          npx vsce package --no-dependencies --out "$vsix"
+          cp "$vsix" "dist/openvsx/unity-cursor-toolkit-openvsx-${VERSION}.vsix"
 
       - uses: actions/upload-artifact@v7
         with:
