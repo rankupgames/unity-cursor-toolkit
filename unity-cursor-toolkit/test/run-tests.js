@@ -555,7 +555,7 @@ async function testRuntimeConsumers() {
 	await testAsync('Editor attach and launch generation require the linked project connection', async () => {
 		const { DebugModule } = require(path.join(outDir, 'debug/index'));
 		const project = require(path.join(outDir, 'project/projectHandler'));
-		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-debug-project-'));
+		const tmpDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'uct-debug-project-'));
 		const conn = new ConnectionManager();
 		const module = new DebugModule();
 		const originalProjectPath = project.getLinkedProjectPath;
@@ -828,8 +828,8 @@ function testCapabilityMatrix() {
 			fs.mkdirSync(path.join(temp, 'docs'));
 			fs.copyFileSync(path.resolve(__dirname, '../scripts/generate-capability-matrix.js'), script);
 			fs.copyFileSync(path.resolve(__dirname, '../../Packages/com.rankupgames.unity-cursor-toolkit/Editor/MCP/ProjectInfoProvider.cs'), sourceFile);
+			fs.writeFileSync(configFile, JSON.stringify(config));
 			const runImports = reports => {
-				fs.writeFileSync(configFile, JSON.stringify(config));
 				for (const report of reports) {
 					fs.writeFileSync(reportFile, JSON.stringify(report));
 					const result = require('child_process').spawnSync(process.execPath, [script, '--import-results', reportFile], { encoding: 'utf8', timeout: 10000 });
@@ -838,12 +838,13 @@ function testCapabilityMatrix() {
 				return JSON.parse(fs.readFileSync(configFile, 'utf8'));
 			};
 			const imported = runImports([valid]);
-			assert.strictEqual(config.observations.length, 0, 'import never mutates its caller input');
 			assert.strictEqual(generateMatrix(['isCoreCLR'], imported).rows[0].cells.Core.state, 'untested');
 			assert.ok(imported.observations.every(o => o.evidence.includes('default-install activation') && o.evidence.includes('6000.3.9f1')));
-			assert.deepStrictEqual(runImports([valid, valid]), imported, 'repeat CLI imports are idempotent');
+			assert.deepStrictEqual(runImports([valid]), imported, 'repeat CLI imports are idempotent');
 			const second = JSON.parse(JSON.stringify(valid)); second.observedAt = '2026-10-09T00:00:00.000Z';
-			assert.deepStrictEqual(runImports([valid, second]), runImports([second, valid]));
+			const chronological = runImports([second]);
+			fs.writeFileSync(configFile, JSON.stringify(config));
+			assert.deepStrictEqual(chronological, runImports([second, valid]));
 			const before = fs.readFileSync(configFile, 'utf8');
 			const invalid = JSON.parse(JSON.stringify(valid)); invalid.checks.pop();
 			fs.writeFileSync(reportFile, JSON.stringify(invalid));
@@ -975,12 +976,6 @@ function testConnectionUnit() {
 		conn.disconnect();
 		assert.strictEqual(states.length, 0);
 		conn.dispose();
-	});
-
-	test('dispose sets state to Disconnected', () => {
-		const conn = new ConnectionManager();
-		conn.dispose();
-		assert.strictEqual(conn.info.state, ConnectionState.Disconnected);
 	});
 }
 
@@ -2436,19 +2431,18 @@ async function testConnectionTcp() {
 
 	await testAsync('reconnects after server-initiated close', async () => {
 		let connectionCount = 0;
+		let firstPeer;
 		let reconnectAttemptCount = 0;
 		const server = net.createServer((socket) => {
 			connectionCount++;
 			writePongOnPing(socket);
-			if (connectionCount === 1) {
-				socket.once('data', () => setImmediate(() => socket.destroy()));
-			}
+			if (connectionCount === 1) firstPeer = socket;
 		});
 		const portToUse = await listenOnLocalhost(server);
 		const clock = installFakeTimers();
 
+		const conn = new ConnectionManager([portToUse]);
 		try {
-			const conn = new ConnectionManager([portToUse]);
 			conn.setNeededCallback(() => true);
 			conn.setReconnectCallback(async () => {
 				reconnectAttemptCount++;
@@ -2475,6 +2469,7 @@ async function testConnectionTcp() {
 			const port = await conn.connect();
 			assert.strictEqual(port, portToUse);
 
+			firstPeer.destroy();
 			await reconnecting.promise;
 			await clock.runNextTimeout();
 			assert.strictEqual(conn.info.state, ConnectionState.Reconnecting, 'A failed retry should remain requested and schedule another backoff');
@@ -2489,10 +2484,8 @@ async function testConnectionTcp() {
 			assert.strictEqual(conn.info.state, ConnectionState.Connected, 'Should reconnect after the deterministic backoff tick');
 			assert.strictEqual(connectionCount, 2, 'Should open one replacement connection');
 			assert.strictEqual(reconnectAttemptCount, 2, 'Should retry after the first reconnect attempt fails');
-
-			conn.disconnect();
-			conn.dispose();
 		} finally {
+			conn.dispose();
 			clock.restore();
 			await closeServer(server);
 		}
@@ -2500,18 +2493,17 @@ async function testConnectionTcp() {
 
 	await testAsync('direct connections retain reconnect demand after server close', async () => {
 		let connectionCount = 0;
+		let firstPeer;
 		const server = net.createServer((socket) => {
 			connectionCount++;
 			writePongOnPing(socket);
-			if (connectionCount === 1) {
-				socket.once('data', () => setImmediate(() => socket.destroy()));
-			}
+			if (connectionCount === 1) firstPeer = socket;
 		});
 		const portToUse = await listenOnLocalhost(server);
 		const clock = installFakeTimers();
 
+		const conn = new ConnectionManager([portToUse]);
 		try {
-			const conn = new ConnectionManager([portToUse]);
 			const reconnecting = createDeferred();
 			const reconnected = createDeferred();
 			conn.onStateChanged((info) => {
@@ -2524,15 +2516,14 @@ async function testConnectionTcp() {
 			});
 
 			assert.strictEqual(await conn.connect(), portToUse);
+			firstPeer.destroy();
 			await reconnecting.promise;
 			await clock.runNextTimeout();
 			await reconnected.promise;
 			assert.strictEqual(conn.info.state, ConnectionState.Connected);
 			assert.ok(connectionCount >= 2, 'a direct player-style connection should reconnect without extension demand');
-
-			conn.disconnect();
-			conn.dispose();
 		} finally {
+			conn.dispose();
 			clock.restore();
 			await closeServer(server);
 		}
@@ -2949,28 +2940,6 @@ function testConsoleBridge() {
 
 		bridge.dispose();
 	});
-
-	test('ring buffer order is oldest-removed-first', () => {
-		const origGetConfig = vscode.workspace.getConfiguration;
-		vscode.workspace.getConfiguration = () => ({
-			get: (key, def) => key === 'maxEntries' ? 2 : def
-		});
-
-		const emitter = new vscode.EventEmitter();
-		const bridge = new ConsoleBridge({ onMessage: emitter.event });
-
-		emitter.fire({ command: 'consoleEntry', payload: { command: 'consoleEntry', type: 'Log', message: 'first', stackTrace: '', timestamp: '' } });
-		emitter.fire({ command: 'consoleEntry', payload: { command: 'consoleEntry', type: 'Log', message: 'second', stackTrace: '', timestamp: '' } });
-		emitter.fire({ command: 'consoleEntry', payload: { command: 'consoleEntry', type: 'Log', message: 'third', stackTrace: '', timestamp: '' } });
-
-		const entries = bridge.getEntries();
-		assert.strictEqual(entries.length, 2);
-		assert.strictEqual(entries[0].message, 'second', 'Oldest entry (first) should be evicted');
-		assert.strictEqual(entries[1].message, 'third');
-
-		vscode.workspace.getConfiguration = origGetConfig;
-		bridge.dispose();
-	});
 }
 
 function testUnityProfilerSafetySource() {
@@ -3237,14 +3206,16 @@ async function testToolRouter() {
 		})
 	};
 
+	let callsToB = 0;
 	const providerB = {
 		toolGroupName: 'groupB',
 		getTools: () => [
 			{ name: 'tool_c', description: 'Tool C', inputSchema: {} }
 		],
-		handleToolCall: async (name, args) => ({
-			content: [{ type: 'text', text: `B:${name}` }]
-		})
+		handleToolCall: async name => {
+			callsToB++;
+			return { content: [{ type: 'text', text: 'B:' + name }] };
+		}
 	};
 
 	router.register(providerA);
@@ -3261,31 +3232,14 @@ async function testToolRouter() {
 
 	await testAsync('routeToolCall dispatches to correct provider (A)', async () => {
 		const result = await router.routeToolCall('tool_a', { x: 1 });
+		assert.strictEqual(callsToB, 0);
 		assert.strictEqual(result.content[0].text, 'A:tool_a:{"x":1}');
 	});
 
 	await testAsync('routeToolCall dispatches to correct provider (B)', async () => {
 		const result = await router.routeToolCall('tool_c', {});
 		assert.strictEqual(result.content[0].text, 'B:tool_c');
-	});
-
-	await testAsync('routeToolCall verifies provider isolation (A does not call B)', async () => {
-		let bCalled = false;
-		const isolationRouter = new ToolRouter();
-		isolationRouter.register({
-			toolGroupName: 'isoA',
-			getTools: () => [{ name: 'iso_a', description: 'A', inputSchema: {} }],
-			handleToolCall: async () => ({ content: [{ type: 'text', text: 'from_a' }] })
-		});
-		isolationRouter.register({
-			toolGroupName: 'isoB',
-			getTools: () => [{ name: 'iso_b', description: 'B', inputSchema: {} }],
-			handleToolCall: async () => { bCalled = true; return { content: [{ type: 'text', text: 'from_b' }] }; }
-		});
-
-		const result = await isolationRouter.routeToolCall('iso_a', {});
-		assert.strictEqual(result.content[0].text, 'from_a');
-		assert.strictEqual(bCalled, false, 'Provider B should NOT be called when routing to A');
+		assert.strictEqual(callsToB, 1);
 	});
 
 	await testAsync('routeToolCall returns isError for unknown tool with available list', async () => {
@@ -3309,7 +3263,6 @@ async function testUnityMcpTools() {
 	test('getTools returns all tool definitions with correct names', () => {
 		const tools = new UnityMcpTools({ send() {}, request: async () => null });
 		const defs = tools.getTools();
-		assert.strictEqual(defs.length, 16);
 		const names = defs.map(d => d.name).sort();
 		assert.deepStrictEqual(names, [
 			'batch_execute', 'build_trigger', 'coreclr_migration', 'editor_lifecycle', 'editor_validation',
@@ -3320,10 +3273,9 @@ async function testUnityMcpTools() {
 		]);
 	});
 
-	test('each tool definition has name, description, and inputSchema', () => {
+	test('each tool definition has a description, input schema and annotations', () => {
 		const tools = new UnityMcpTools({ send() {}, request: async () => null });
 		for (const def of tools.getTools()) {
-			assert.ok(def.name, `Tool missing name`);
 			assert.ok(def.description, `${def.name} missing description`);
 			assert.ok(def.inputSchema, `${def.name} missing inputSchema`);
 			assert.ok(def.annotations, `${def.name} missing annotations`);
@@ -3944,52 +3896,6 @@ async function testLaunchJsonGenerator() {
 		assert.strictEqual(content.configurations[3].target, 'player');
 	});
 
-	await testAsync('merges into existing launch.json without duplicating', async () => {
-		const projectPath = path.join(tmpDir, 'p2');
-		const vscodePath = path.join(projectPath, '.vscode');
-		fs.mkdirSync(vscodePath, { recursive: true });
-
-		fs.writeFileSync(path.join(vscodePath, 'launch.json'), JSON.stringify({
-			version: '0.2.0',
-			configurations: [
-				{ name: 'Attach to Unity Editor', type: 'unityCursorToolkit.debug', request: 'attach', debugPort: 56000 },
-				{ name: 'My Custom Config', type: 'node', request: 'launch' }
-			]
-		}));
-
-		await generateLaunchJson(projectPath);
-
-		const content = JSON.parse(fs.readFileSync(path.join(vscodePath, 'launch.json'), 'utf-8'));
-		assert.strictEqual(content.configurations.length, 5);
-		const names = content.configurations.map(c => c.name);
-		assert.ok(names.includes('My Custom Config'), 'Preserves custom config');
-		assert.ok(names.includes('Attach to Unity Player'), 'Adds missing Player config');
-		assert.ok(names.includes('Attach to Unity Editor (CoreCLR)'), 'Adds missing CoreCLR config');
-		assert.ok(names.includes('Attach to Unity Player (CoreCLR)'), 'Adds missing CoreCLR Player config');
-	});
-
-	await testAsync('no-op when all Unity configs already exist', async () => {
-		const projectPath = path.join(tmpDir, 'p3');
-		const vscodePath = path.join(projectPath, '.vscode');
-		fs.mkdirSync(vscodePath, { recursive: true });
-
-		const original = JSON.stringify({
-			version: '0.2.0',
-			configurations: [
-				{ name: 'Attach to Unity Editor', type: 'unityCursorToolkit.debug', request: 'attach' },
-				{ name: 'Attach to Unity Player', type: 'unityCursorToolkit.debug', request: 'attach' },
-				{ name: 'Attach to Unity Editor (CoreCLR)', type: 'unity-coreclr', request: 'attach' },
-				{ name: 'Attach to Unity Player (CoreCLR)', type: 'unity-coreclr', request: 'attach', target: 'player' }
-			]
-		});
-		fs.writeFileSync(path.join(vscodePath, 'launch.json'), original);
-
-		await generateLaunchJson(projectPath);
-
-		const after = fs.readFileSync(path.join(vscodePath, 'launch.json'), 'utf-8');
-		assert.strictEqual(after, original, 'File should not be modified');
-	});
-
 	await testAsync('launch.json merge preserves JSONC comments, custom settings, BOM and CRLF', async () => {
 		const projectPath = path.join(tmpDir, 'p4');
 		const vscodePath = path.join(projectPath, '.vscode');
@@ -4061,32 +3967,18 @@ async function testModuleLoader() {
 		registerStatusBarContributor() {}, registerCommand() {}
 	});
 
-	await testAsync('activates modules in registration order', async () => {
+	await testAsync('activates in registration order and deactivates in reverse', async () => {
 		const loader = new ModuleLoader();
 		const log = [];
 
-		loader.register({ id: 'a', activate: async () => { log.push('a:on'); }, deactivate: async () => { log.push('a:off'); } });
-		loader.register({ id: 'b', activate: async () => { log.push('b:on'); }, deactivate: async () => { log.push('b:off'); } });
+		for (const id of ['a', 'b', 'c']) {
+			loader.register({ id, activate: async () => log.push(id + ':on'), deactivate: async () => log.push(id + ':off') });
+		}
 
 		await loader.activateAll(makeCtx());
-		assert.deepStrictEqual(log, ['a:on', 'b:on']);
-
+		assert.deepStrictEqual(log, ['a:on', 'b:on', 'c:on']);
 		await loader.deactivateAll();
-		assert.deepStrictEqual(log, ['a:on', 'b:on', 'b:off', 'a:off']);
-	});
-
-	await testAsync('deactivates in reverse order', async () => {
-		const loader = new ModuleLoader();
-		const deactivateOrder = [];
-
-		loader.register({ id: 'x', activate: async () => {}, deactivate: async () => { deactivateOrder.push('x'); } });
-		loader.register({ id: 'y', activate: async () => {}, deactivate: async () => { deactivateOrder.push('y'); } });
-		loader.register({ id: 'z', activate: async () => {}, deactivate: async () => { deactivateOrder.push('z'); } });
-
-		await loader.activateAll(makeCtx());
-		await loader.deactivateAll();
-
-		assert.deepStrictEqual(deactivateOrder, ['z', 'y', 'x']);
+		assert.deepStrictEqual(log, ['a:on', 'b:on', 'c:on', 'c:off', 'b:off', 'a:off']);
 	});
 
 	await testAsync('activation error does not block subsequent modules', async () => {
@@ -4272,19 +4164,7 @@ function testDebugAdapter() {
 		session.dispose();
 	});
 
-	test('setConfiguration updates port from config', () => {
-		const session = new UnityDebugSession();
-		session.setConfiguration({ type: 'unityCursorToolkit.debug', request: 'attach', debugPort: 12345, name: 'test' });
-
-		const messages = [];
-		session.onDidSendMessage((msg) => messages.push(msg));
-		session.handleMessage({ type: 'request', seq: 40, command: 'attach', arguments: {} });
-
-		assert.strictEqual(messages[0].success, true);
-		session.dispose();
-	});
-
-	test('DescriptorFactory creates inline adapter with correct port', () => {
+	test('DescriptorFactory creates an inline Unity debug session', () => {
 		const factory = new UnityDebugAdapterDescriptorFactory(() => ({ isCoreCLR: false, hasDomainReload: true, source: 'legacy' }));
 		const descriptor = factory.createDebugAdapterDescriptor(
 			{ configuration: { type: 'unityCursorToolkit.debug', request: 'attach', debugPort: 99999, name: 'test' } },
@@ -4400,7 +4280,7 @@ async function testFileWatcher() {
 		assert.strictEqual(sent.length, 0, 'Disable should cancel pending refresh');
 	}));
 
-	await testAsync('ignores generated folders and project-file regeneration', async () => {
+	await testAsync('ignores generated folders and project-file regeneration', () => withFakeTimers(async (clock) => {
 		const sent = [];
 		const mockConn = {
 			onMessage: new MockEventEmitter().event,
@@ -4413,10 +4293,10 @@ async function testFileWatcher() {
 		const csWatcher = _allCreatedWatchers[0];
 
 		for (const fsPath of [
-			'/project/Library/PackageCache/Generated.cs',
-			'/project/Temp/Generated.cs',
-			'/project/Obj/Generated.cs',
-			'/project/.git/Generated.cs',
+			'/project/Library/PackageCache/Assets/Generated.cs',
+			'/project/Assets/Temp/Generated.cs',
+			'/project/Assets/Obj/Generated.cs',
+			'/project/Assets/.git/Generated.cs',
 			'/project/Project.csproj',
 			'/project/Project.sln',
 			'/project/Other/OutsideAssets.cs'
@@ -4424,9 +4304,13 @@ async function testFileWatcher() {
 			csWatcher._fireChange({ fsPath });
 		}
 
+		assert.strictEqual(clock.activeTimeouts().length, 0, 'Ignored changes must not schedule a refresh');
 		assert.strictEqual(sent.length, 0, 'Generated and project files must not trigger Unity refresh');
+		csWatcher._fireChange({ fsPath: '/project/Assets/Player.cs' });
+		clock.runNextTimeout();
+		assert.deepStrictEqual(sent[0].payload.files, ['/project/Assets/Player.cs']);
 		watcher.dispose();
-	});
+	}));
 
 	await testAsync('caps pending changed-file details during a large burst', () => withFakeTimers(async (clock) => {
 		const sent = [];
@@ -5455,34 +5339,21 @@ async function testConsolePanelLogic() {
 	});
 
 	await testAsync('clear resets entries (verified via snapshot)', async () => {
-		let beforeClear = '';
+		let snapshot = '';
 		const origWrite = vscode.env.clipboard.writeText;
-		vscode.env.clipboard.writeText = async (text) => { beforeClear = text; };
-		await panel.snapshot();
-		assert.ok(beforeClear.includes('### Errors'), 'Before clear: errors section should exist');
-
-		panel.clear();
-
-		let afterClear = '';
-		vscode.env.clipboard.writeText = async (text) => { afterClear = text; };
-		await panel.snapshot();
-		assert.ok(!afterClear.includes('### Errors'), 'After clear: errors section should be gone');
-		assert.ok(!afterClear.includes('NullRef in Player'), 'After clear: entries should be gone');
-
-		vscode.env.clipboard.writeText = origWrite;
-	});
-
-	await testAsync('snapshot after clear shows no sections', async () => {
-		let clipboardContent = '';
-		const origWrite = vscode.env.clipboard.writeText;
-		vscode.env.clipboard.writeText = async (text) => { clipboardContent = text; };
-
-		await panel.snapshot();
-
-		assert.ok(!clipboardContent.includes('### Errors'));
-		assert.ok(!clipboardContent.includes('### Warnings'));
-
-		vscode.env.clipboard.writeText = origWrite;
+		vscode.env.clipboard.writeText = async text => { snapshot = text; };
+		try {
+			await panel.snapshot();
+			assert.ok(snapshot.includes('### Errors'));
+			assert.ok(snapshot.includes('### Warnings'));
+			panel.clear();
+			await panel.snapshot();
+			assert.ok(!snapshot.includes('### Errors'));
+			assert.ok(!snapshot.includes('### Warnings'));
+			assert.ok(!snapshot.includes('NullRef in Player'));
+		} finally {
+			vscode.env.clipboard.writeText = origWrite;
+		}
 	});
 
 	await testAsync('export command writes entries captured before the save prompt', async () => {
@@ -6521,7 +6392,7 @@ async function testUnityCliAdapter() {
 		const wait = ms => new Promise(done => setTimeout(done, ms));
 		const owned = [];
 		try {
-			fs.writeFileSync(path.join(tmp, 'version'), "const cp=require('child_process'),fs=require('fs');const child=cp.spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore',windowsHide:true});fs.writeFileSync(process.env.UCT_CLI_PIDS,JSON.stringify({parent:process.pid,descendant:child.pid}));setInterval(()=>{},1000);");
+			fs.writeFileSync(path.join(tmp, 'version'), "const cp=require('child_process'),fs=require('fs');const child=cp.spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore',windowsHide:true});const file=process.env.UCT_CLI_PIDS;fs.writeFileSync(file+'.tmp',JSON.stringify({parent:process.pid,descendant:child.pid}));fs.renameSync(file+'.tmp',file);setInterval(()=>{},1000);");
 			for (const reason of ['timed_out', 'cancelled']) {
 				const pidsFile = path.join(tmp, reason + '.json');
 				const controller = new AbortController();

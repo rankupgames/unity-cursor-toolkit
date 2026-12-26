@@ -56,11 +56,19 @@ jobs:
               --source-ref "$source_ref" \
               --deny-self-hosted-runners
           }
-          verify_attestation ../Packages/com.rankupgames.unity-cursor-toolkit/Editor/ThirdParty/Unity-Unterm/Plugins/macOS/unterm.dylib
-          verify_attestation ../Packages/com.rankupgames.unity-cursor-toolkit/Editor/ThirdParty/Unity-Unterm/Plugins/macOS/unterm-debugger
-          verify_attestation ../Packages/com.rankupgames.unity-cursor-toolkit/Editor/ThirdParty/Unity-Unterm/Plugins/Windows/x86_64/unterm.dll
-          verify_attestation ../Packages/com.rankupgames.unity-cursor-toolkit/Editor/ThirdParty/Unity-Unterm/Plugins/Windows/x86_64/unterm-debugger.exe
-          verify_attestation "../Packages/com.rankupgames.unity-cursor-toolkit/Editor/ThirdParty/Unity-Unterm/Third Party Notices.md"
+          vendor=../Packages/com.rankupgames.unity-cursor-toolkit/Editor/ThirdParty/Unity-Unterm
+          pids=()
+          for artifact in Plugins/macOS/unterm.dylib Plugins/macOS/unterm-debugger \
+              Plugins/Windows/x86_64/unterm.dll Plugins/Windows/x86_64/unterm-debugger.exe \
+              "Third Party Notices.md"; do
+            verify_attestation "$vendor/$artifact" &
+            pids+=("$!")
+          done
+          failed=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || failed=1
+          done
+          exit "$failed"
 
   unity-6000-macos-smoke:
     if: github.event_name == 'workflow_dispatch' && inputs.run_native

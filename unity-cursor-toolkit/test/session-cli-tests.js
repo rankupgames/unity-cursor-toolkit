@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-session-cli-'));
+const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'uct-session-cli-'));
 const project = path.join(root, 'project with spaces');
 const storage = path.join(project, 'Library', 'UnityCursorToolkit', 'ProfilerSessions');
 const saved = path.join(storage, 'saved'), temp = path.join(storage, 'temp');
@@ -338,8 +338,9 @@ test('export refuses a folder created just before publishing', () => {
 	assert.deepStrictEqual(fs.readdirSync(exports), ['capture']);
 });
 test('help is usable without a project and repeated reads leave all source bytes unchanged', () => {
-	assert.strictEqual(run('--help').status, 0);
-	assert.match(run('--help').stdout, /Default scope: saved/);
+	const help = run('--help');
+	assert.strictEqual(help.status, 0);
+	assert.match(help.stdout, /Default scope: saved/);
 	assert.strictEqual(fs.readFileSync(sessionFile, 'utf8'), JSON.stringify(session));
 	assert.strictEqual(fs.readFileSync(transcriptFile, 'utf8'), JSON.stringify(transcript));
 });

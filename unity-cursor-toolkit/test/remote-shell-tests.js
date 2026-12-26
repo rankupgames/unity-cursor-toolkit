@@ -7,7 +7,9 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const childProcess = require('child_process');
+const { spawnSync } = childProcess;
+const { mock } = require('node:test');
 
 const outDir = path.join(__dirname, '..', 'out');
 const repoRoot = path.resolve(__dirname, '..', '..');
@@ -17,9 +19,9 @@ let passed = 0;
 let failed = 0;
 const failures = [];
 
-function test(name, fn) {
+async function test(name, fn) {
 	try {
-		fn();
+		await fn();
 		passed++;
 		process.stdout.write(`  PASS  ${name}\n`);
 	} catch (err) {
@@ -54,7 +56,7 @@ function decodePowerShellCommand(command) {
 	return Buffer.from(command.split(' ').at(-1), 'base64').toString('utf16le');
 }
 
-function main() {
+async function main() {
 	console.log('Unity Cursor Toolkit -- Remote Shell Tests\n');
 	console.log(`Using compiled output: ${outDir}`);
 
@@ -71,7 +73,7 @@ function main() {
 	} = require(path.join(outDir, 'remote-shell', 'session'));
 
 	console.log('\n-- remote-shell/manifest.ts --');
-	test('manifest parser applies defaults and validates required fields', () => {
+	await test('manifest parser applies defaults and validates required fields', () => {
 		const parsed = parseRemoteShellManifest({
 			sshTarget: 'win-vdd',
 			remoteWorkspacePath: 'C:\\remote_workspace\\game',
@@ -90,7 +92,7 @@ function main() {
 		assert.throws(() => parseRemoteShellManifest(createManifest({ ports: { stream: 5000, control: 5000 } })), /different/);
 	});
 
-	test('resolveManifestPath supports workspace token and relative defaults', () => {
+	await test('resolveManifestPath supports workspace token and relative defaults', () => {
 		assert.strictEqual(
 			resolveManifestPath(fakeWorkspaceRoot, '${workspaceFolder}/remote_workspace/unity-shell.json'),
 			path.join(fakeWorkspaceRoot, 'remote_workspace', 'unity-shell.json')
@@ -105,7 +107,7 @@ function main() {
 	});
 
 	console.log('\n-- remote-shell/sidecarPlan.ts --');
-	test('UnityHostSession composes shell surface, render backend, compute backend, and input router', () => {
+	await test('UnityHostSession composes shell surface, render backend, compute backend, and input router', () => {
 		const session = createUnityHostSession({
 			sessionId: 'session-test',
 			local: { kind: 'localIde', label: 'Cursor shell' },
@@ -127,7 +129,7 @@ function main() {
 		assert.strictEqual(running.updatedAt, '2026-06-18T00:00:00.000Z');
 	});
 
-	test('sidecar plan constructs SSH tunnels, remote PowerShell start, and shell launch', () => {
+	await test('sidecar plan constructs SSH tunnels, remote PowerShell start, and shell launch', () => {
 		const manifest = parseRemoteShellManifest(createManifest());
 		const plan = createRemoteShellPlan(manifest, {
 			manifestPath: '/repo/remote_workspace/unity-shell.json',
@@ -157,7 +159,7 @@ function main() {
 		assert.strictEqual(plan.session.input.kind, 'remoteHttp');
 	});
 
-	test('remote start command includes Unity display and FFmpeg capture inputs', () => {
+	await test('remote start command includes Unity display and FFmpeg capture inputs', () => {
 		const command = decodePowerShellCommand(buildRemoteStartCommand(parseRemoteShellManifest(createManifest())));
 		assert.ok(command.includes('-Monitor 3'));
 		assert.ok(command.includes('-Width 1600'));
@@ -168,7 +170,7 @@ function main() {
 		assert.ok(command.includes('-ControlPort 50101'));
 	});
 
-	test('remote launch preserves path and title arguments through Windows cmd', () => {
+	await test('remote launch preserves path and title arguments through Windows cmd', () => {
 		if (process.platform !== 'win32') { return; }
 		const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'uct windows launch '));
 		try {
@@ -191,7 +193,7 @@ function main() {
 	});
 
 	console.log('\n-- remote-shell/sidecarCli.ts --');
-	test('CLI plan prints a deterministic launch plan without opening SSH', () => {
+	await test('CLI plan prints a deterministic launch plan without opening SSH', () => {
 		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-remote-shell-'));
 		const manifestPath = writeManifest(tmpDir);
 		try {
@@ -217,33 +219,61 @@ function main() {
 
 
 	console.log('\n-- read-only remote-shell doctor --');
-	function invokeDoctor(tmpDir, replies = [], extraArgs = [], action = 'doctor') {
-		const runner = [
-			"const cp=require('child_process'),assert=require('assert');",
-			"const replies=" + JSON.stringify(replies) + ";let stdout='',stderr='',calls=[];",
-			"cp.spawn=()=>{throw new Error('Unexpected launch from doctor');};",
-			"cp.execFile=(command,args,options,callback)=>{assert.strictEqual(command,'ssh');",
-			"assert.strictEqual(options.windowsHide,true);assert.strictEqual(options.timeout,10000);assert.strictEqual(options.maxBuffer,65536);",
-			"assert(args.includes('BatchMode=yes'));assert(args.includes('StrictHostKeyChecking=yes'));assert(args.includes('ConnectTimeout=5'));",
-			"for(const option of ['UpdateHostKeys=no','CheckHostIP=no','PermitLocalCommand=no','ClearAllForwardings=yes','ForwardAgent=no','ForwardX11=no','Tunnel=no','ControlMaster=no','ControlPath=none','ControlPersist=no','ForkAfterAuthentication=no']){assert(args.includes(option),'Doctor must disable '+option);}",
-			"const encoded=args[args.length-1].split(' ').pop();const script=Buffer.from(encoded,'base64').toString('utf16le');",
-			"calls.push(script.includes('--showEntitlements')?'license':script.includes('-VersionOnly')?'sidecarversion':script.includes('Test-Path')?'remotepaths':'ssh');",
-			"assert(!/Start-Process|New-Item|--syncEntitlements|--showRemoteEntitlements|license status|license activate|license return|auth logout/.test(script));",
-			"if(calls.at(-1)==='license'){assert(script.includes(\"$start.Arguments = '--showEntitlements --disable-file-watcher'\"));assert(script.includes('Get-AuthenticodeSignature'));}",
-			"const reply=replies.shift();assert(reply,'Unexpected transport call');",
-			"process.nextTick(()=>callback(reply.error?Object.assign(new Error('private transport details'),reply.error):null,",
-			"reply.stdout===undefined?JSON.stringify(reply.data):reply.stdout,reply.stderr||''));};",
-			"const {runCli}=require(" + JSON.stringify(path.join(outDir, 'remote-shell', 'sidecarCli.js')) + ");",
-			"runCli(process.argv.slice(1),{stdout:{write:x=>{stdout+=x;}},stderr:{write:x=>{stderr+=x;}}})",
-			".then(code=>process.stdout.write(JSON.stringify({code,stdout,stderr,calls}))).catch(e=>{console.error(e);process.exitCode=1;});"
-		].join('');
+	const { runCli } = require(path.join(outDir, 'remote-shell', 'sidecarCli.js'));
+	async function invokeDoctor(tmpDir, replies = [], extraArgs = [], action = 'doctor') {
+		const calls = [];
+		let stdout = '', stderr = '';
 		const args = [action, '--manifest', path.join(tmpDir, 'unity-shell.json'), '--workspace-root', tmpDir];
 		for (const [flag, value] of [['--extension-root', path.join(repoRoot, 'unity-cursor-toolkit')], ['--shell-app', process.execPath], ['--format', 'json']]) {
 			if (!extraArgs.includes(flag)) { args.push(flag, value); }
 		}
-		const result = spawnSync(process.execPath, ['-e', runner, ...args, ...extraArgs], { encoding: 'utf8', timeout: 10_000 });
-		assert.strictEqual(result.status, 0, result.stderr);
-		return JSON.parse(result.stdout);
+		let index = 0;
+		const spawn = mock.method(childProcess, 'spawn', () => { throw new Error('Unexpected launch from doctor'); });
+		const execFile = mock.method(childProcess, 'execFile', (command, argv, options, callback) => {
+			const reply = replies[index++];
+			assert(reply, 'Unexpected transport call');
+			process.nextTick(callback, reply.error ? Object.assign(new Error('private transport details'), reply.error) : null,
+				reply.stdout === undefined ? JSON.stringify(reply.data) : reply.stdout, reply.stderr || '');
+		});
+		const deadline = setTimeout(() => {
+			console.error('Doctor timed out after 10 seconds');
+			process.exit(1);
+		}, 10_000);
+		try {
+			const code = await runCli([...args, ...extraArgs], {
+				stdout: { write: text => { stdout += text; } },
+				stderr: { write: text => { stderr += text; } }
+			});
+			// Check the commands outside runCli so its error handling cannot swallow an assertion.
+			assert.strictEqual(spawn.mock.callCount(), 0, 'Doctor must not launch a process');
+			for (const call of execFile.mock.calls) {
+				assert.ifError(call.error);
+				const [command, argv, options] = call.arguments;
+				assert.strictEqual(command, 'ssh');
+				assert.strictEqual(options.windowsHide, true);
+				assert.strictEqual(options.timeout, 10_000);
+				assert.strictEqual(options.maxBuffer, 65536);
+				for (const option of ['BatchMode=yes', 'StrictHostKeyChecking=yes', 'ConnectTimeout=5',
+					'UpdateHostKeys=no', 'CheckHostIP=no', 'PermitLocalCommand=no', 'ClearAllForwardings=yes',
+					'ForwardAgent=no', 'ForwardX11=no', 'Tunnel=no', 'ControlMaster=no', 'ControlPath=none',
+					'ControlPersist=no', 'ForkAfterAuthentication=no']) {
+					assert(argv.includes(option), 'Missing doctor SSH option ' + option);
+				}
+				const script = decodePowerShellCommand(argv.at(-1));
+				calls.push(script.includes('--showEntitlements') ? 'license' : script.includes('-VersionOnly') ? 'sidecarversion' :
+					script.includes('Test-Path') ? 'remotepaths' : 'ssh');
+				assert.doesNotMatch(script, /Start-Process|New-Item|--syncEntitlements|--showRemoteEntitlements|license status|license activate|license return|auth logout/);
+				if (script.includes('--showEntitlements')) {
+					assert(script.includes("$start.Arguments = '--showEntitlements --disable-file-watcher'"));
+					assert(script.includes('Get-AuthenticodeSignature'));
+				}
+			}
+			return { code, stdout, stderr, calls };
+		} finally {
+			clearTimeout(deadline);
+			execFile.mock.restore();
+			spawn.mock.restore();
+		}
 	}
 	const reachableReply = { data: { reachable: true, host: 'private-host', key: 'PRIVATE_KEY' } };
 	const playerPathsReply = { data: { workspace: true, player: true, sidecar: true, ffmpeg: true } };
@@ -267,7 +297,7 @@ function main() {
 		assert.strictEqual(report.checks[5].state, licenseState === 'active' ? 'pass' : 'fail');
 		return report;
 	}
-	test('doctor reports only verified license states and requires an active license to pass', () => {
+	await test('doctor reports only verified license states and requires an active license to pass', async () => {
 		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-doctor-'));
 		try {
 			writeManifest(tmpDir, createManifest({ unityEditorPath: 'C:\\private-user\\Editor\\Unity.exe' }));
@@ -279,22 +309,22 @@ function main() {
 				[{ data: { licenseState: 'active PRIVATE_KEY' } }, 'unknown'],
 				[{ stdout: 'PRIVATE_KEY' }, 'unknown']
 			]) {
-				const response = invokeDoctor(tmpDir, [reachableReply, remotePaths, versionReply, reply]);
+				const response = await invokeDoctor(tmpDir, [reachableReply, remotePaths, versionReply, reply]);
 				assertDoctorReport(response, state, state === 'active');
 				assert.deepStrictEqual(response.calls, ['ssh', 'remotepaths', 'sidecarversion', 'license']);
 				assert(!response.stdout.includes('PRIVATE_KEY'));
 				assert(!response.stdout.includes('private-user'));
 			}
-			const missingEditor = invokeDoctor(tmpDir, [reachableReply, { data: { ...pathsReply.data, editor: false } }]);
+			const missingEditor = await invokeDoctor(tmpDir, [reachableReply, { data: { ...pathsReply.data, editor: false } }]);
 			assertDoctorReport(missingEditor);
 			assert.deepStrictEqual(missingEditor.calls, ['ssh', 'remotepaths']);
 		} finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
 	});
-	test('doctor can pass for a prebuilt Player without verifying an Editor seat', () => {
+	await test('doctor can pass for a prebuilt Player without verifying an Editor seat', async () => {
 		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-doctor-'));
 		try {
 			writeManifest(tmpDir, createManifest({ unityEditorPath: undefined }));
-			const response = invokeDoctor(tmpDir, [reachableReply, playerPathsReply, versionReply]);
+			const response = await invokeDoctor(tmpDir, [reachableReply, playerPathsReply, versionReply]);
 			assert.strictEqual(response.code, 0);
 			assert.strictEqual(response.stderr, '');
 			const report = JSON.parse(response.stdout);
@@ -302,18 +332,18 @@ function main() {
 			assert.strictEqual(report.licenseState, 'unknown');
 			assert.strictEqual(report.checks.find(check => check.id === 'license').state, 'pass');
 			assert.deepStrictEqual(response.calls, ['ssh', 'remotepaths', 'sidecarversion']);
-			const unreachable = invokeDoctor(tmpDir, [{ error: { code: 255 }, stderr: 'Connection refused private-host' }]);
+			const unreachable = await invokeDoctor(tmpDir, [{ error: { code: 255 }, stderr: 'Connection refused private-host' }]);
 			assert.strictEqual(unreachable.code, 1);
 			assert.strictEqual(JSON.parse(unreachable.stdout).checks.find(check => check.id === 'ssh').code, 'ssh_refused');
 		} finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
 	});
-	test('doctor reports five passed checks while refusing an unproved license, without leaking private transport fields', () => {
+	await test('doctor reports five passed checks while refusing an unproved license, without leaking private transport fields', async () => {
 		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-doctor-'));
 		try {
 			const extensionRoot = path.join(tmpDir, 'installed-extension');
 			fs.mkdirSync(extensionRoot);
 			writeManifest(tmpDir, createManifest({ sshTarget: 'private-user@private-host', windowTitle: 'PRIVATE_KEY', remoteSidecarPath: 'C:\\tools\\sidecar.PS1' }));
-			const response = invokeDoctor(tmpDir, [reachableReply, pathsReply, versionReply, unknownLicenseReply], ['--extension-root', extensionRoot]);
+			const response = await invokeDoctor(tmpDir, [reachableReply, pathsReply, versionReply, unknownLicenseReply], ['--extension-root', extensionRoot]);
 			const report = assertDoctorReport(response);
 			assert.deepStrictEqual(report.checks.slice(0, 5).map(check => check.state), ['pass', 'pass', 'pass', 'pass', 'pass']);
 			assert.strictEqual(report.sidecarVersion, REMOTE_SHELL_SIDECAR_VERSION);
@@ -322,7 +352,7 @@ function main() {
 			assert(!fs.existsSync(path.join(tmpDir, '.unity-vdd-shell')), 'doctor must not persist launch state');
 		} finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
 	});
-	test('doctor reports only verified active and inactive Editor license states', () => {
+	await test('doctor reports only verified active and inactive Editor license states', async () => {
 		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-doctor-'));
 		try {
 			writeManifest(tmpDir);
@@ -334,7 +364,7 @@ function main() {
 				[{ error: { killed: true }, data: { licenseState: 'active' }, stderr: 'private-user' }, 'unknown', 'ssh_timed_out', 1],
 				[{ error: { code: 255 }, stderr: 'Permission denied PRIVATE_KEY' }, 'unknown', 'ssh_auth_failed', 1]
 			]) {
-				const response = invokeDoctor(tmpDir, [reachableReply, pathsReply, versionReply, reply]);
+				const response = await invokeDoctor(tmpDir, [reachableReply, pathsReply, versionReply, reply]);
 				assert.strictEqual(response.code, exit);
 				assert.strictEqual(response.stderr, '');
 				const report = JSON.parse(response.stdout);
@@ -347,11 +377,11 @@ function main() {
 			}
 		} finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
 	});
-	test('doctor human output retains stable identifiers and explicit unknown license remediation', () => {
+	await test('doctor human output retains stable identifiers and explicit unknown license remediation', async () => {
 		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-doctor-'));
 		try {
 			writeManifest(tmpDir);
-			const response = invokeDoctor(tmpDir, [reachableReply, pathsReply, versionReply, unknownLicenseReply], ['--format', 'human', '--shell-app', '  ' + process.execPath + '  ']);
+			const response = await invokeDoctor(tmpDir, [reachableReply, pathsReply, versionReply, unknownLicenseReply], ['--format', 'human', '--shell-app', '  ' + process.execPath + '  ']);
 			assert.strictEqual(response.code, 1);
 			assert.strictEqual(response.stderr, '');
 			for (const id of ['manifest', 'localpaths', 'ssh', 'remotepaths', 'sidecarversion']) { assert(response.stdout.includes(id + ': PASS [ok]')); }
@@ -361,7 +391,7 @@ function main() {
 			assert(!response.stdout.includes('win-vdd'));
 		} finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
 	});
-	test('doctor rejects missing, malformed, and unsafe manifests before any transport', () => {
+	await test('doctor rejects missing, malformed, and unsafe manifests before any transport', async () => {
 		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-doctor-'));
 		try {
 			const invalid = [
@@ -381,29 +411,29 @@ function main() {
 				const manifestPath = path.join(tmpDir, 'unity-shell.json');
 				if (input === undefined) { fs.rmSync(manifestPath, { force: true }); }
 				else { fs.writeFileSync(manifestPath, typeof input === 'string' ? input : JSON.stringify(input)); }
-				const response = invokeDoctor(tmpDir);
+				const response = await invokeDoctor(tmpDir);
 				assert.strictEqual(assertDoctorReport(response).checks[0].code, 'invalid_manifest');
 				assert.deepStrictEqual(response.calls, []);
 				assert(!response.stdout.includes('PRIVATE_KEY'));
 			}
 		} finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
 	});
-	test('doctor refuses unresolved local dependencies and invalid output formats without SSH', () => {
+	await test('doctor refuses unresolved local dependencies and invalid output formats without SSH', async () => {
 		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-doctor-'));
 		try {
 			writeManifest(tmpDir);
 			for (const args of [['--shell-app', path.join(tmpDir, 'absent-secret.exe')], ['--extension-root', path.join(tmpDir, 'absent')]]) {
-				const response = invokeDoctor(tmpDir, [], args);
+				const response = await invokeDoctor(tmpDir, [], args);
 				assert.strictEqual(assertDoctorReport(response).checks[1].code, 'local_paths_unavailable');
 				assert.deepStrictEqual(response.calls, []);
 			}
-			const invalid = invokeDoctor(tmpDir, [], ['--format', 'unknown']);
+			const invalid = await invokeDoctor(tmpDir, [], ['--format', 'unknown']);
 			assert.strictEqual(invalid.code, 1);
 			assert(invalid.stdout.includes('invalid_format'));
 			assert.deepStrictEqual(invalid.calls, []);
 		} finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
 	});
-	test('doctor classifies SSH failures without exposing raw host, user, or credential details', () => {
+	await test('doctor classifies SSH failures without exposing raw host, user, or credential details', async () => {
 		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-doctor-'));
 		try {
 			writeManifest(tmpDir);
@@ -416,7 +446,7 @@ function main() {
 				[{ error: { code: 255 }, stderr: 'Connection refused private-host' }, 'ssh_refused'],
 				[{ data: { reachable: 'true' }, stderr: 'PRIVATE_KEY' }, 'ssh_failed']
 			]) {
-				const response = invokeDoctor(tmpDir, [reply]);
+				const response = await invokeDoctor(tmpDir, [reply]);
 				const report = assertDoctorReport(response);
 				assert.strictEqual(report.checks[2].code, code);
 				assert.deepStrictEqual(response.calls, ['ssh']);
@@ -424,7 +454,7 @@ function main() {
 			}
 		} finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
 	});
-	test('doctor fails remote missing, malformed, truthy, and failed path probes before version execution', () => {
+	await test('doctor fails remote missing, malformed, truthy, and failed path probes before version execution', async () => {
 		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-doctor-'));
 		try {
 			writeManifest(tmpDir);
@@ -434,14 +464,14 @@ function main() {
 				{ data: { workspace: true } }, { stdout: 'PRIVATE_KEY not json' },
 				{ error: { code: 1 }, data: pathsReply.data }
 			]) {
-				const response = invokeDoctor(tmpDir, [reachableReply, reply]);
+				const response = await invokeDoctor(tmpDir, [reachableReply, reply]);
 				assert.strictEqual(assertDoctorReport(response).checks[3].code, 'remote_paths_unavailable');
 				assert.deepStrictEqual(response.calls, ['ssh', 'remotepaths']);
 				assert(!response.stdout.includes('PRIVATE_KEY'));
 			}
 		} finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
 	});
-	test('doctor rejects sidecar mismatches and malformed version output instead of publishing remote text', () => {
+	await test('doctor rejects sidecar mismatches and malformed version output instead of publishing remote text', async () => {
 		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-doctor-'));
 		try {
 			writeManifest(tmpDir);
@@ -452,7 +482,7 @@ function main() {
 				[{ stdout: 'PRIVATE_KEY' }, 'sidecar_version_unavailable', null],
 				[{ error: { code: 1 }, data: versionReply.data }, 'sidecar_version_unavailable', null]
 			]) {
-				const response = invokeDoctor(tmpDir, [reachableReply, pathsReply, reply, unknownLicenseReply]);
+				const response = await invokeDoctor(tmpDir, [reachableReply, pathsReply, reply, unknownLicenseReply]);
 				const report = assertDoctorReport(response);
 				assert.strictEqual(report.checks[4].code, expectedCode);
 				assert.strictEqual(report.sidecarVersion, expectedVersion);
@@ -460,7 +490,7 @@ function main() {
 			}
 		} finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
 	});
-	test('doctor reports SSH failures from later probes with the affected check and redacted remediation', () => {
+	await test('doctor reports SSH failures from later probes with the affected check and redacted remediation', async () => {
 		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-doctor-'));
 		try {
 			writeManifest(tmpDir);
@@ -474,7 +504,7 @@ function main() {
 					[{ error: { code: 'ENOENT' } }, 'ssh_unavailable'],
 					[{ error: { killed: true } }, 'ssh_timed_out']
 				]) {
-					const response = invokeDoctor(tmpDir, [...preceding, reply]);
+					const response = await invokeDoctor(tmpDir, [...preceding, reply]);
 					const check = assertDoctorReport(response).checks[index];
 					assert.strictEqual(check.code, expected);
 					assert.strictEqual(check.state, 'fail');
@@ -485,16 +515,16 @@ function main() {
 			}
 		} finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
 	});
-	test('launch manifest failures point to the doctor manifest check before any process launch', () => {
+	await test('launch manifest failures point to the doctor manifest check before any process launch', async () => {
 		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-doctor-'));
 		try {
-			const response = invokeDoctor(tmpDir, [], [], 'launch');
+			const response = await invokeDoctor(tmpDir, [], [], 'launch');
 			assert.strictEqual(response.code, 1);
 			assert(response.stderr.includes('[doctor:manifest]'));
 			assert.deepStrictEqual(response.calls, []);
 		} finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
 	});
-	test('launch rejects failed doctor checks before starting the tunnel or shell', () => {
+	await test('launch rejects failed doctor checks before starting the tunnel or shell', async () => {
 		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-launch-doctor-'));
 		try {
 			writeManifest(tmpDir, createManifest({ sshTarget: 'private-user@private-host' }));
@@ -506,7 +536,7 @@ function main() {
 				['license', [reachableReply, pathsReply, versionReply, { data: { licenseState: 'inactive' } }]],
 				['license', [reachableReply, pathsReply, versionReply, unknownLicenseReply]]
 			]) {
-				const response = invokeDoctor(tmpDir, replies, args, 'launch');
+				const response = await invokeDoctor(tmpDir, replies, args, 'launch');
 				assert.strictEqual(response.code, 1);
 				assert.strictEqual(response.stdout, '');
 				assert(response.stderr.startsWith('[doctor:' + check + '] '));
@@ -515,7 +545,7 @@ function main() {
 			}
 		} finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
 	});
-	test('launch waits for matching sidecar readiness and rolls back only its children on failure', () => {
+	await test('launch waits for matching sidecar readiness and rolls back only its children on failure', () => {
 		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-launch-doctor-'));
 		try {
 			const manifestPath = writeManifest(tmpDir, createManifest({ sshTarget: 'private-user@private-host' }));
@@ -600,7 +630,7 @@ function main() {
 			}
 		} finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
 	});
-	test('sidecar VersionOnly exits before path creation, native UI APIs, and process startup', () => {
+	await test('sidecar VersionOnly exits before path creation, native UI APIs, and process startup', () => {
 		if (process.platform !== 'win32') {
 			process.stdout.write('    Windows PowerShell execution unavailable on this platform\n');
 			return;
@@ -613,7 +643,7 @@ function main() {
 		assert.strictEqual(result.status, 0, result.stderr);
 		assert.deepStrictEqual(JSON.parse(result.stdout), { sidecarVersion: REMOTE_SHELL_SIDECAR_VERSION });
 	});
-	test('Windows sidecar signals readiness after listener startup and cleans up on failure', () => {
+	await test('Windows sidecar signals readiness after listener startup and cleans up on failure', () => {
 		if (process.platform !== 'win32') { return; }
 		const quote = value => "'" + value.replace(/'/g, "''") + "'";
 		const sidecar = path.join(repoRoot, 'unity-cursor-toolkit', 'remote-shell', 'windows', 'unity-vdd-sidecar.ps1');
@@ -664,7 +694,7 @@ function main() {
 		}
 	});
 
-	test('Windows sidecar sends the complete window title as one FFmpeg argument', () => {
+	await test('Windows sidecar sends the complete window title as one FFmpeg argument', () => {
 		if (process.platform !== 'win32') { return; }
 		const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'uct ffmpeg arguments '));
 		try {
@@ -701,7 +731,7 @@ function main() {
 	});
 
 	console.log('\n-- remote-shell/extensionCommands.ts --');
-	test('extension invocation resolves workspace manifest and sidecar command', () => {
+	await test('extension invocation resolves workspace manifest and sidecar command', () => {
 		const invocation = buildRemoteShellInvocation('launch', fakeExtensionRoot, fakeWorkspaceRoot, {
 			manifestPath: '${workspaceFolder}/remote_workspace/unity-shell.json',
 			shellAppPath: '${workspaceFolder}/unity-cursor-toolkit/native-shell/UnityVddShell/.build/release/UnityVddShell',
@@ -716,7 +746,7 @@ function main() {
 	});
 
 	console.log('\n-- remote-shell assets --');
-	test('remote Windows proof wrapper is wired as a package script and uses the remote manifest', () => {
+	await test('remote Windows proof wrapper is wired as a package script and uses the remote manifest', () => {
 		const packageJson = JSON.parse(fs.readFileSync(path.join(repoRoot, 'unity-cursor-toolkit', 'package.json'), 'utf8'));
 		const windowsRunnerSource = fs.readFileSync(path.join(repoRoot, 'unity-cursor-toolkit', 'scripts', 'run-windows-unity-without-editor-proof.js'), 'utf8');
 		const wrapperSource = fs.readFileSync(path.join(repoRoot, 'unity-cursor-toolkit', 'scripts', 'run-remote-windows-unity-without-editor-proof.js'), 'utf8');
@@ -737,7 +767,7 @@ function main() {
 		assert.ok(exampleManifest.unityEditorPath.endsWith('Unity.exe'));
 	});
 
-	test('Windows proof import command rejects dry-runs and plans executed summaries', () => {
+	await test('Windows proof import command rejects dry-runs and plans executed summaries', () => {
 		const packageJson = JSON.parse(fs.readFileSync(path.join(repoRoot, 'unity-cursor-toolkit', 'package.json'), 'utf8'));
 		assert.strictEqual(packageJson.scripts['proof:windows-unity-without-editor:import'], 'node scripts/import-windows-unity-without-editor-proof.js');
 
@@ -783,7 +813,7 @@ function main() {
 		assert.ok(rejected.stderr.includes('not an executed proof'));
 	});
 
-	test('Windows sidecar script exposes Unity player launch, gdigrab capture, status, input, and stop routes', () => {
+	await test('Windows sidecar script exposes Unity player launch, gdigrab capture, status, input, and stop routes', () => {
 		const script = fs.readFileSync(path.join(repoRoot, 'unity-cursor-toolkit', 'remote-shell', 'windows', 'unity-vdd-sidecar.ps1'), 'utf8');
 		assert.ok(script.includes('-monitor'));
 		assert.ok(script.includes('gdigrab'));
@@ -806,4 +836,4 @@ function main() {
 	process.exit(failed > 0 ? 1 : 0);
 }
 
-main();
+main().catch(error => { console.error(error); process.exitCode = 1; });

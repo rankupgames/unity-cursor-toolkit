@@ -12,13 +12,16 @@ on:
 permissions:
   contents: read
 
+env:
+  BUILD_VERSION: 0.8.${{ github.run_number }}
+
 jobs:
   check-changes:
     runs-on: ubuntu-latest
     outputs:
       build_version: ${{ steps.version.outputs.build_version }}
     steps:
-      - name: Compute version
+      - name: Verify run number and export the release version
         id: version
         run: |
           case "$GITHUB_RUN_NUMBER" in
@@ -27,12 +30,11 @@ jobs:
               exit 1
               ;;
           esac
-          BUILD_VERSION="0.8.${GITHUB_RUN_NUMBER}"
           echo "build_version=${BUILD_VERSION}" >> "$GITHUB_OUTPUT"
           echo "Version: ${BUILD_VERSION}"
 
+  # Both jobs read the same run number. All release jobs still require both checks.
   build:
-    needs: check-changes
     runs-on: ubuntu-latest
     outputs:
       upm_version: ${{ steps.upm.outputs.upm_version }}
@@ -60,13 +62,12 @@ jobs:
 
       - name: Stamp version
         run: |
-          VERSION="${{ needs.check-changes.outputs.build_version }}"
           node -e "
             const pkg = require('./package.json');
-            pkg.version = '${VERSION}';
+            pkg.version = process.env.BUILD_VERSION;
             require('fs').writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
           "
-          echo "Stamped package.json -> ${VERSION}"
+          echo "Stamped package.json -> ${BUILD_VERSION}"
 
       - name: Stamp UPM release version
         if: github.ref == 'refs/heads/main'
@@ -101,32 +102,27 @@ jobs:
       - name: Check sample package sync
         run: npm run sync:package -- --check
 
-      - name: Package VS Code Marketplace VSIX
+      - name: Package the extension for VS Code Marketplace and OpenVSX
         run: |
-          VERSION="${{ needs.check-changes.outputs.build_version }}"
-          mkdir -p dist/vscode
-          npx vsce package --no-dependencies --out "dist/vscode/unity-cursor-toolkit-vscode-${VERSION}.vsix"
-
-      - name: Package OpenVSX VSIX
-        run: |
-          VERSION="${{ needs.check-changes.outputs.build_version }}"
-          mkdir -p dist/openvsx
-          npx vsce package --no-dependencies --out "dist/openvsx/unity-cursor-toolkit-openvsx-${VERSION}.vsix"
+          mkdir -p dist/vscode dist/openvsx
+          vsix="dist/vscode/unity-cursor-toolkit-vscode-${BUILD_VERSION}.vsix"
+          npx vsce package --no-dependencies --out "$vsix"
+          cp "$vsix" "dist/openvsx/unity-cursor-toolkit-openvsx-${BUILD_VERSION}.vsix"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: vscode-extension-${{ needs.check-changes.outputs.build_version }}
+          name: vscode-extension-${{ env.BUILD_VERSION }}
           path: unity-cursor-toolkit/dist/vscode/*.vsix
 
       - uses: actions/upload-artifact@v7
         with:
-          name: openvsx-extension-${{ needs.check-changes.outputs.build_version }}
+          name: openvsx-extension-${{ env.BUILD_VERSION }}
           path: unity-cursor-toolkit/dist/openvsx/*.vsix
 
       - uses: actions/upload-artifact@v7
         if: github.ref == 'refs/heads/main'
         with:
-          name: upm-manifest-${{ needs.check-changes.outputs.build_version }}
+          name: upm-manifest-${{ env.BUILD_VERSION }}
           path: Packages/com.rankupgames.unity-cursor-toolkit/package.json
           if-no-files-found: error
 
@@ -137,11 +133,11 @@ jobs:
             echo "## Extension Build Summary"
             echo "| Field | Value |"
             echo "|-------|-------|"
-            echo "| Version | \`${{ needs.check-changes.outputs.build_version }}\` |"
+            echo "| Version | \`${{ env.BUILD_VERSION }}\` |"
             echo "| Branch | \`${{ github.ref_name }}\` |"
             echo "| Trigger | ${{ github.event_name }} |"
-            echo "| VS Code Artifact | \`vscode-extension-${{ needs.check-changes.outputs.build_version }}\` |"
-            echo "| OpenVSX Artifact | \`openvsx-extension-${{ needs.check-changes.outputs.build_version }}\` |"
+            echo "| VS Code Artifact | \`vscode-extension-${{ env.BUILD_VERSION }}\` |"
+            echo "| OpenVSX Artifact | \`openvsx-extension-${{ env.BUILD_VERSION }}\` |"
             echo "| Status | ${{ job.status }} |"
           } >> "$GITHUB_STEP_SUMMARY"
 

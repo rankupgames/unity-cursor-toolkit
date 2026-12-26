@@ -22,6 +22,13 @@ async function main() {
 	try {
 		socket = await connect();
 		socket.on('data', onData);
+		socket.once('close', () => {
+			for (const item of pending.values()) {
+				clearTimeout(item.timer);
+				item.reject(new Error('bridge_closed'));
+			}
+			pending.clear();
+		});
 		socket.on('error', error => report.errors.push(error.message));
 		report.port = connectedPort;
 		if (expectedPid && await listenerPid(connectedPort) !== expectedPid) throw new Error('target_mismatch: listenerPID differs');
@@ -34,7 +41,7 @@ async function main() {
 		const input = await request({ action: 'input', sessionId: sceneId, inputType: 'sceneDrag', x: 160, y: 140, x2: 240, y2: 180 });
 		if (input?.success !== true || input.layer !== 'runtime') throw new Error('input_failed');
 		report.runtimeInput = true;
-		for (let i = 0; frames.size < 2 && i < 100; i++) await new Promise(r => setTimeout(r, 100));
+		for (let i = 0; frames.size < 2 && !report.errors.length && !socket.destroyed && i < 100; i++) await new Promise(r => setTimeout(r, 100));
 		if (frames.size !== 2) throw new Error('frames_missing: valid scene+gameJPEG required');
 	} catch (error) { report.errors.push(error.message); }
 	finally {
