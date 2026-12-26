@@ -110,6 +110,7 @@ async function main() {
 	socket = connected.socket;
 	measurement.port = connected.port;
 	socket.on('data', onData);
+	socket.once('close', rejectPendingRequests);
 	socket.on('error', (error) => recordError(error.message || String(error)));
 
 	const listenerPid = await resolvePidForPort(connected.port);
@@ -392,11 +393,12 @@ function execText(command, args) {
 }
 
 function request(toolName, args) {
+	if (!socket || socket.destroyed) return Promise.reject(new Error('bridge_disconnected'));
 	const id = 'measure_' + (++requestSequence);
 	return new Promise((resolve, reject) => {
 		const timer = setTimeout(() => { pending.delete(id); reject(new Error('bridge_timeout: ' + toolName)); }, 15000);
 		pending.set(id, { resolve, reject, timer });
-		send({ command: 'mcpToolCall', _requestId: id, toolName, args });
+		socket.write(JSON.stringify({ command: 'mcpToolCall', _requestId: id, toolName, args }) + '\n');
 	});
 }
 function readStreamStatus(value) {
@@ -419,11 +421,6 @@ async function stopStream() {
 	streamStarted = false;
 }
 
-function send(payload) {
-	if (!socket || socket.destroyed) throw new Error('bridge_disconnected');
-	socket.write(JSON.stringify(payload) + '\n');
-}
-
 function recordError(message) {
 	measurement.errors.push({
 		at: new Date().toISOString(),
@@ -432,13 +429,20 @@ function recordError(message) {
 	writeMeasurement();
 }
 
+function rejectPendingRequests() {
+	for (const item of pending.values()) {
+		clearTimeout(item.timer);
+		item.reject(new Error('bridge_closed'));
+	}
+	pending.clear();
+}
+
 function finish(code) {
 	if (finished) {
 		return;
 	}
 	finished = true;
-	for (const item of pending.values()) { clearTimeout(item.timer); item.reject(new Error('bridge_closed')); }
-	pending.clear();
+	rejectPendingRequests();
 	measurement.success = code === 0;
 	measurement.cpuEstimator = process.platform === 'win32' ? 'interval-process-CPU-seconds / elapsed-seconds * 100 (one-core units)' : 'platform ps percent (macOS decaying average)';
 	measurement.rssUnit = 'MiB';
