@@ -8,7 +8,7 @@ const { spawn } = require('child_process');
 const script = process.argv[2] || path.resolve(__dirname, '../scripts/probe-viewport-service.js');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-player-tcp-'));
 const jpeg = Buffer.concat([Buffer.from([255, 216]), Buffer.alloc(60), Buffer.from([255, 217])]).toString('base64');
-let failures = 0;
+let passed = 0, failures = 0;
 async function run(name, check) {
 	const sessions = new Map(), sockets = new Set(), calls = [];
 	if (name === 'foreign-stream') sessions.set('foreign-game', 'game');
@@ -52,6 +52,7 @@ async function run(name, check) {
 		});
 		const result = fs.existsSync(out) ? JSON.parse(fs.readFileSync(out, 'utf8')) : null;
 		check(code, { sessions, calls, result, stdout, stderr });
+		passed++;
 		console.log('PASS ' + name);
 	} catch (error) { failures++; console.error('FAIL ' + name + ': ' + error.message); }
 	finally { for (const socket of sockets) socket.destroy(); await new Promise(resolve => server.close(resolve)); }
@@ -133,6 +134,7 @@ async function measurementBoundary(withFrame) {
 		assert(result.frameCount < emitted, 'late frames actually emitted');
 		assert.strictEqual(result.summary.streamWindowFps, Math.round(result.frameCount / result.elapsedWindowSeconds * 100) / 100);
 		if (withFrame) assert(fs.readFileSync(framePath).equals(Buffer.from(jpeg, 'base64')), 'actual first JPEG written');
+		passed++;
 		console.log('PASS ' + (withFrame ? 'measurement-frame-write' : 'measurement-window-drain'));
 	} catch (error) { failures++; console.error('FAIL measurement-boundary: ' + error.message); }
 	finally { live = false; clearInterval(frameTimer); for (const socket of sockets) socket.destroy(); await new Promise(resolve => server.close(resolve)); }
@@ -150,15 +152,28 @@ async function measurementBoundary(withFrame) {
 			assert.notStrictEqual(code, 0); assert(state.sessions.has('foreign-game')); assert.strictEqual(state.sessions.size, 1);
 			assert(!state.calls.some(item => item.action === 'start' || item.action === 'stop'));
 		});
-		await run('no-stop-ack', code => assert.notStrictEqual(code, 0));
-		await run('invalid-jpeg', code => assert.notStrictEqual(code, 0));
-		await run('malformed-status', code => assert.notStrictEqual(code, 0));
+		await run('no-stop-ack', (code, { result, calls }) => {
+			assert.strictEqual(code, 2);
+			assert(calls.some(call => call.action === 'stop'));
+			assert(result.errors.includes('bridge_closed'));
+			assert(!result.sessionsStopped);
+		});
+		await run('invalid-jpeg', (code, { result, sessions }) => {
+			assert.strictEqual(code, 2);
+			assert(result.errors.includes('invalid_frame'));
+			assert.deepStrictEqual(result.frames, {});
+			assert.strictEqual(sessions.size, 0);
+		});
+		await run('malformed-status', (code, { result }) => {
+			assert.strictEqual(code, 2);
+			assert(result.errors.includes('player_status_invalid'));
+		});
 		await run('oversize-handshake', (code, state) => { assert.notStrictEqual(code, 0); assert.strictEqual(state.calls.length, 0); });
 	} finally {
 		const resolved = path.resolve(root);
 		if (!resolved.startsWith(path.resolve(os.tmpdir()) + path.sep) || !path.basename(resolved).startsWith('uct-player-tcp-')) throw new Error('invalid cleanup path');
 		fs.rmSync(root, { recursive: true, force: true });
 	}
-	console.log('Player protocol regressions: ' + (9 - failures) + '/9 passed');
+	console.log('  ' + passed + ' passed, ' + failures + ' failed, ' + (passed + failures) + ' total');
 	process.exitCode = failures ? 1 : 0;
 })().catch(error => { console.error(error.message); process.exitCode = 1; });

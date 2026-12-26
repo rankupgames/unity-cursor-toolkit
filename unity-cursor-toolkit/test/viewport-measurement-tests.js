@@ -9,7 +9,7 @@ const { spawn } = require('child_process');
 const script = process.argv[2] || path.resolve(__dirname, '../scripts/measure-editor-streaming.js');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'uct-measure-test-'));
 const jpeg = Buffer.from([255, 216, 255, 217]).toString('base64');
-let failures = 0;
+let passed = 0, failures = 0;
 
 async function run(name, behavior, extra, check) {
 	let clients = new Set();
@@ -64,6 +64,7 @@ async function run(name, behavior, extra, check) {
 			child.once('exit', code => { clearTimeout(guard); resolve(code); });
 		});
 		check(code, JSON.parse(fs.readFileSync(out, 'utf8')), { sessions, calls });
+		passed++;
 		console.log('PASS ' + name);
 	} catch (error) { failures++; console.error('FAIL ' + name + ': ' + error.message); }
 	finally {
@@ -97,7 +98,9 @@ async function run(name, behavior, extra, check) {
 			assert.notStrictEqual(code, 0); assert(result.errors.some(item => /frames_missing/.test(item.message)));
 		});
 		await run('no-stop-ack', 'no-stop-ack', [], (code, result) => {
-			assert.notStrictEqual(code, 0); assert(result.errors.some(item => /bridge_timeout|stream_stop_unconfirmed/.test(item.message)));
+			assert.strictEqual(code, 1);
+			assert(result.errors.some(item => item.message === 'bridge_closed'));
+			assert(result.errors.some(item => /stream_stop_unconfirmed/.test(item.message)));
 		});
 		await run('missing-metrics', 'normal', ['--sample-only', '--pid', '2147483000'], (code, result) => {
 			assert.notStrictEqual(code, 0); assert(result.errors.some(item => /metrics_unavailable/.test(item.message)));
@@ -110,6 +113,6 @@ async function run(name, behavior, extra, check) {
 		if (!resolved.startsWith(path.resolve(os.tmpdir()) + path.sep) || !path.basename(resolved).startsWith('uct-measure-test-')) throw new Error('invalid test cleanup path');
 		fs.rmSync(root, { recursive: true, force: true });
 	}
-	console.log('Measurement regressions: ' + (9 - failures) + '/9 passed');
+	console.log('  ' + passed + ' passed, ' + failures + ' failed, ' + (passed + failures) + ' total');
 	process.exitCode = failures ? 1 : 0;
 })().catch(error => { console.error(error.message); process.exitCode = 1; });
